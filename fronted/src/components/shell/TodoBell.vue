@@ -25,9 +25,7 @@
 
         <div v-if="error" class="todo-body todo-faint">加载失败：{{ error }}</div>
         <div v-else-if="loading && !loadedOnce" class="todo-body todo-faint">正在获取待办…</div>
-        <div v-else-if="!todos.length" class="todo-body todo-faint">
-          暂无待办——草稿待确认、每周回顾到期、重建索引进行中会出现在这里。
-        </div>
+        <div v-else-if="!todos.length" class="todo-body todo-faint">暂无待办</div>
 
         <template v-else>
           <!-- 草稿待确认：整行可点，跳草稿中心 -->

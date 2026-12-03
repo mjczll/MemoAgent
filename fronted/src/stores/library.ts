@@ -35,6 +35,13 @@ interface LibraryState {
   diariesError: string | null;
   experiencesError: string | null;
   knowledgeError: string | null;
+  /**
+   * 日记查询结果缓存，key = 序列化查询参数。
+   * 日记页是唯一每次进入都要发查询请求的页面（筛选走服务端）；
+   * 缓存让再次进入时先画上一次的结果（stale-while-revalidate），后台再刷新。
+   * 数据变更后缓存过期由「每次进入都重新请求」自愈，不做主动失效。
+   */
+  diaryQueryCache: Record<string, DiaryPage<Diary>>;
 }
 
 function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
@@ -49,6 +56,12 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
 const PAGE_SIZE = 200;
 /** 页数兜底：200 × 100 = 2 万条，够用且防止 total 异常时死循环 */
 const MAX_PAGES = 100;
+
+/** 查询缓存 key：键名排序后序列化，保证同一组条件总是同一个 key */
+function diaryQueryKey(query: DiaryQuery): string {
+  const keys = Object.keys(query).sort() as (keyof DiaryQuery)[];
+  return JSON.stringify(keys.map((key) => [key, query[key]]));
+}
 
 /**
  * 按页拉全量。以前写死 size: 100，超过 100 条后列表和统计就停在 100 且没有任何提示。
@@ -77,6 +90,7 @@ export const useLibraryStore = defineStore("library", {
     diariesError: null,
     experiencesError: null,
     knowledgeError: null,
+    diaryQueryCache: {},
   }),
 
   getters: {
@@ -175,6 +189,8 @@ export const useLibraryStore = defineStore("library", {
       try {
         this.diaries = await fetchAllPages((page) => listDiaries({ page, size: PAGE_SIZE, sort: "desc" }));
         this.diariesError = null;
+        // 全量列表都变了，查询结果缓存必然过期（草稿保存、设置页「重新加载资产」都走这里）
+        this.diaryQueryCache = {};
       } catch (error) {
         // 刷新失败时保留旧数据：清空会让列表页和统计瞬间归零，误导用户以为数据丢了
         this.diariesError = errorMessage(error, "日记列表加载失败");
@@ -202,7 +218,14 @@ export const useLibraryStore = defineStore("library", {
     },
 
     async queryDiaries(query: DiaryQuery): Promise<DiaryPage<Diary>> {
-      return listDiaries(query);
+      const page = await listDiaries(query);
+      this.diaryQueryCache[diaryQueryKey(query)] = page;
+      return page;
+    },
+
+    /** 上一次相同查询条件的结果，没有则 undefined。日记页用它先画再刷新。 */
+    cachedDiaryPage(query: DiaryQuery): DiaryPage<Diary> | undefined {
+      return this.diaryQueryCache[diaryQueryKey(query)];
     },
 
     async fetchDiary(id: string): Promise<Diary | undefined> {
@@ -330,6 +353,8 @@ export const useLibraryStore = defineStore("library", {
         tags: patch.tags ?? current?.tags,
       });
       this.diaries = upsertById(this.diaries, diary);
+      // 标题/正文变了，按关键词缓存的查询结果里的旧文本已过期
+      this.diaryQueryCache = {};
       return diary;
     },
 
@@ -378,6 +403,8 @@ export const useLibraryStore = defineStore("library", {
         tags: input.tags ?? [],
       });
       this.diaries = upsertById(this.diaries, diary);
+      // 新日记不在任何已缓存的查询结果里，清掉让下次进页直接画到新数据
+      this.diaryQueryCache = {};
       return diary.id;
     },
 
@@ -400,6 +427,8 @@ export const useLibraryStore = defineStore("library", {
     async deleteDiary(id: string) {
       await deleteDiaryApi(id);
       this.diaries = this.diaries.filter((d) => d.id !== id);
+      // 已删日记还躺在查询缓存里，清掉避免下次进页闪出幽灵条目
+      this.diaryQueryCache = {};
       this.experiences = this.experiences.filter((e) => e.diaryId !== id);
       await Promise.all([this.refreshExperiences()]);
     },

@@ -363,7 +363,8 @@ async function discard() {
     confirmDiscard.value = false;
     await store.refresh();
     ui.toast("草稿已丢弃，对话回到进行中", "warn");
-    router.push("/");
+    // 回到来路：从草稿中心进来回草稿中心，从对话页进来回对话页（与页面「返回」一致）
+    goBack();
   } catch (error) {
     ui.toast(errorMessage(error, "丢弃失败"), "error");
   } finally {

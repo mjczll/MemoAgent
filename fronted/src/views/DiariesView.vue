@@ -53,8 +53,10 @@
               ? "正在从后端加载…"
               : "点击任意一条进入详情"
         }}</span>
+        <button v-if="error && list.length" class="btn sm" @click="load">重试</button>
       </div>
-      <div v-if="error" class="panel-body">
+      <!-- 有缓存画面时失败不整页替换：保住列表，头部已提示「后端数据不可用，以下内容不完整」 -->
+      <div v-if="error && !list.length" class="panel-body">
         <EmptyState icon="⚠" title="日记加载失败" :hint="error">
           <button class="btn primary sm" @click="load">重试</button>
         </EmptyState>
@@ -94,7 +96,6 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { listDiaryTags, type TagCount } from "@/api/diary";
 import EmptyState from "@/components/base/EmptyState.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
 import FilterSearch from "@/components/base/FilterSearch.vue";
@@ -123,18 +124,26 @@ const { filters, applyRoute, writeRoute } = useFilterSync({
 
 const list = ref<Diary[]>([]);
 const total = ref(0);
-const loading = ref(false);
+/** 初始即 true：首次进入且无查询缓存时，避免先画一帧「还没有匹配的日记」空态 */
+const loading = ref(true);
 const error = ref("");
 
-/** 后端返回的是 {name, count}，TagChips 需要的是 {value, label, count}，在这里做映射 */
-const tagCounts = ref<TagCount[]>([]);
-const tagOptions = computed(() =>
-  tagCounts.value.map((tag) => ({
-    value: tag.name,
-    label: tag.name,
-    count: tag.count,
-  })),
-);
+/**
+ * 标签计数不再单独发请求（原来它比列表晚到，标签行会「跳」出来）：
+ * 直接由 store 缓存的日记全量本地算出，口径与后端 tagSummary 一致
+ * （每标签覆盖的日记数，不分来源），列表和标签同一帧出现。
+ */
+const tagOptions = computed(() => {
+  const counts = new Map<string, number>();
+  for (const diary of library.diaries) {
+    for (const name of diary.tags ?? []) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([value, count]) => ({ value, label: value, count }));
+});
 
 const stats = computed(() => library.stats);
 
@@ -151,22 +160,34 @@ const sortOptions = [
 ];
 
 async function load() {
-  loading.value = true;
-  error.value = "";
+  const query = {
+    keyword: filters.keyword,
+    origin: filters.origin,
+    tags: selectedTags.value,
+    sort: filters.sort === "asc" ? ("asc" as const) : ("desc" as const),
+    page: Number(filters.page) || 1,
+    size: 100,
+  };
+  // stale-while-revalidate：有上次同条件的结果就先画出来（瞬时渲染），
+  // 再后台请求真数据覆盖；没缓存才走全屏加载
+  const cached = library.cachedDiaryPage(query);
+  if (cached) {
+    list.value = cached.records;
+    total.value = cached.total;
+    error.value = "";
+  }
+  loading.value = !cached;
   try {
-    const page = await library.queryDiaries({
-      keyword: filters.keyword,
-      origin: filters.origin,
-      tags: selectedTags.value,
-      sort: filters.sort === "asc" ? "asc" : "desc",
-      page: Number(filters.page) || 1,
-      size: 100,
-    });
+    const page = await library.queryDiaries(query);
     list.value = page.records;
     total.value = page.total;
+    error.value = "";
   } catch (err) {
-    list.value = [];
-    total.value = 0;
+    // 失败时若已有缓存则保住缓存画面，仅头部提示不完整
+    if (!cached) {
+      list.value = [];
+      total.value = 0;
+    }
     error.value = errorMessage(err, "日记列表加载失败");
   } finally {
     loading.value = false;
@@ -196,19 +217,12 @@ function originLabel(origin: string) {
   return "用户编写";
 }
 
-async function loadTags() {
-  try {
-    tagCounts.value = await listDiaryTags();
-  } catch {
-    tagCounts.value = [];
-  }
-}
-
-onMounted(async () => {
+onMounted(() => {
   applyRoute();
-  void loadTags();
-  await library.hydrate();
-  await load();
+  // 不再 await library.hydrate()：App.vue 启动时已拉过全量资产，这里重复调用
+  // 会把三类资产各翻页拉一遍，把缓存命中前的画面堵成「正在加载」空帧。
+  // 统计数字由 store 响应式补齐；列表缓存画在 load() 开头同步完成。
+  void load();
 });
 </script>
 
