@@ -62,6 +62,15 @@ public interface ConversationService {
     /** 改用户消息后重发：改写该条文本，丢弃它之后的消息，重新生成回复 */
     SseEmitter editStream(Long id, Long messageId, String text);
 
+    /**
+     * 对话分支（fork）：从某条历史消息分叉出新对话。
+     * 该消息及之前的所有消息复制进新对话（原对话不动），新对话为 active，可继续聊。
+     * 与「修改后重发」互补：重发会丢弃后续内容，分支把它们留在原对话里。
+     *
+     * @return 新对话详情（含复制的消息）
+     */
+    ConversationDetailVO fork(Long id, Long messageId);
+
     ConversationDetailVO choose(Long id, Long messageId, ConversationChoiceRequest request);
 
     ConversationDetailVO draft(Long id);

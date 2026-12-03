@@ -233,6 +233,46 @@ public class ConversationServiceImpl implements ConversationService {
                 .gt(ConversationMessage::getId, messageId));
     }
 
+    /**
+     * 对话分支：把该消息及之前的所有消息复制成一条新对话，原对话一字不动。
+     * 与「修改后重发」互补——重发是破坏性的（丢弃后续），分支是保留性的（各自独立发展）。
+     * <p>
+     * 纯库操作（复制消息不调模型），整个方法放进事务：中途失败不留半条新对话。
+     * 草稿 / 结果 / 已提交日记不复制——草稿是新分支自己的，要从这条分叉点重新聊出来。
+     * 已保存（committed）的对话也允许分叉：历史还在消息表里，新分支回到 active 可继续聊。
+     */
+    @Override
+    @Transactional
+    public ConversationDetailVO fork(Long id, Long messageId) {
+        Conversation source = requireOwned(id);
+        ConversationMessage point = requireMessage(id, messageId);
+
+        Conversation branch = new Conversation();
+        branch.setUserId(CurrentUser.id());
+        // 标题带「（分支）」后缀，列表里和原对话区分开；用户可随时重命名
+        branch.setTitle(Texts.truncate(source.getTitle() + "（分支）", 200));
+        branch.setStatus(ACTIVE);
+        branch.setPinned(false);
+        branch.setBranchParentId(source.getId());
+        branch.setBranchPointMessageId(point.getId());
+        conversationMapper.insert(branch);
+
+        for (ConversationMessage message : messages(id)) {
+            if (message.getId() > point.getId()) {
+                continue;
+            }
+            ConversationMessage copy = new ConversationMessage();
+            copy.setConversationId(branch.getId());
+            copy.setRole(message.getRole());
+            copy.setKind(message.getKind());
+            copy.setText(message.getText());
+            copy.setPayloadJson(message.getPayloadJson());
+            copy.setCreatedAt(message.getCreatedAt());
+            messageMapper.insert(copy);
+        }
+        return detail(branch);
+    }
+
     /** 一轮问答的流式执行：召回、拼提示词、调模型、收尾落库。新发、重生成、改后重发共用。 */
     private SseEmitter runTurn(Conversation conversation, String text) {
         if (DRAFTED.equals(conversation.getStatus())) {
@@ -1050,6 +1090,13 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setStatus(conversation.getStatus());
         vo.setDraft(readDraft(conversation.getDraftJson()));
         vo.setCommittedDiaryId(conversation.getCommittedDiaryId());
+        vo.setBranchParentId(conversation.getBranchParentId());
+        vo.setBranchPointMessageId(conversation.getBranchPointMessageId());
+        if (conversation.getBranchParentId() != null) {
+            // 来源对话标题用于详情页的「分支自…」提示条；来源可能已被删除，删除时置空
+            Conversation parent = conversationMapper.selectById(conversation.getBranchParentId());
+            vo.setBranchParentTitle(parent == null ? null : parent.getTitle());
+        }
         vo.setUpdatedAt(conversation.getUpdatedAt());
         if (includeMessages) {
             vo.setMessages(messages(conversation.getId()).stream().map(this::toMessage).toList());
@@ -1075,6 +1122,7 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setTitle(conversation.getTitle());
         vo.setStatus(conversation.getStatus());
         vo.setPinned(Boolean.TRUE.equals(conversation.getPinned()));
+        vo.setBranchParentId(conversation.getBranchParentId());
         vo.setUpdatedAt(conversation.getUpdatedAt());
         return vo;
     }

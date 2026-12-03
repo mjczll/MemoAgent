@@ -148,6 +148,9 @@ CREATE TABLE IF NOT EXISTS conversation (
     draft_json MEDIUMTEXT,
     result_json TEXT,
     committed_diary_id BIGINT DEFAULT NULL,
+    -- 对话分支（2026-12-03）：来源对话与分叉点消息，NULL=原生对话
+    branch_parent_id BIGINT DEFAULT NULL,
+    branch_point_message_id BIGINT DEFAULT NULL,
     deleted TINYINT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,

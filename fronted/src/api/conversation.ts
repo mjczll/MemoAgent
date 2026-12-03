@@ -71,6 +71,10 @@ export interface ConversationDetail {
   status: "active" | "drafted" | "committed";
   draft?: ConversationDraft | null;
   committedDiaryId?: number | null;
+  /** 分支信息：来源对话 id / 标题 / 分叉点消息 id（原生对话为空） */
+  branchParentId?: number | null;
+  branchParentTitle?: string | null;
+  branchPointMessageId?: number | null;
   updatedAt: string;
   messages: ConversationMessage[];
   related?: RecallHit[];
@@ -82,6 +86,8 @@ export interface ConversationListItem {
   status: "active" | "drafted" | "committed";
   /** 置顶后固定排在列表最前面 */
   pinned: boolean;
+  /** 分支对话的来源对话 id（null = 原生对话） */
+  branchParentId?: number | null;
   updatedAt: string;
 }
 
@@ -324,6 +330,13 @@ export function chooseConversation(
 
 export function draftConversation(id: number | string): Promise<ConversationDetail> {
   return request<ConversationDetail>(`/api/conversations/${id}/draft`, { method: "POST" });
+}
+
+/** 对话分支：从某条历史消息分叉出新对话（该消息及之前的内容被复制，原对话不动） */
+export function forkConversation(id: number | string, messageId: number): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/api/conversations/${id}/messages/${messageId}/fork`, {
+    method: "POST",
+  });
 }
 
 /** 待办通知触发：生成本周回顾草稿（独立会话，status=drafted），返回会话 id */

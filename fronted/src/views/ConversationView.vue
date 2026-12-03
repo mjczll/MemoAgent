@@ -5,6 +5,11 @@
     :class="{ 'has-refs': refDrawer.length }"
   >
     <div class="interview-main">
+      <!-- 分支提示条：这条对话是从别的对话分叉出来的，可跳回来源 -->
+      <div v-if="store.current?.branchParentId" class="branch-banner">
+        <span class="faint">分支自「{{ store.current.branchParentTitle || "原对话" }}」</span>
+        <button type="button" class="link-btn sm" @click="goBranchParent">查看原对话</button>
+      </div>
       <!-- 滚动区与右侧刻度轨道同属一个定位容器，刻度才不会跟着内容滚动 -->
       <div class="chat-wrap">
         <div ref="scrollRef" class="chat-scroll" @scroll="updateScrollState">
@@ -40,6 +45,7 @@
             :show-who="Boolean(message.payload?.supplement)"
             :who-label="message.payload?.supplement ? '模型补充' : 'MemoAgent'"
             @copy="copyMessage(message)"
+            @fork="forkFrom(message)"
             @edit="startEdit(message)"
             @regenerate="regenerate(message)"
           >
@@ -410,7 +416,7 @@ function openRef(item: ConversationRef) {
   else router.push(`/knowledge/${item.id}`);
 }
 
-/* ---------- 消息操作：复制 / 重新生成 / 编辑重发 ---------- */
+/* ---------- 消息操作：复制 / 分叉 / 重新生成 / 编辑重发 ---------- */
 
 const editingId = ref<number | null>(null);
 const editingText = ref("");
@@ -424,6 +430,27 @@ async function copyMessage(message: { text: string }) {
   } catch {
     ui.toast("复制失败，请手动选中文本", "error");
   }
+}
+
+/**
+ * 从某条历史消息分叉出新对话：后端复制该消息及之前的内容，原对话不动。
+ * 成功后跳转到新对话（路由变化会触发 store.open 加载新详情）。
+ */
+async function forkFrom(message: { id: number }) {
+  const id = store.current?.id;
+  if (!id || store.sending) return;
+  try {
+    const newId = await store.fork(id, message.id);
+    ui.toast("已从这条消息创建分支对话");
+    router.push(`/c/${newId}`);
+  } catch (error) {
+    ui.toast(errorMessage(error, "创建分支失败"), "error");
+  }
+}
+
+function goBranchParent() {
+  const parent = store.current?.branchParentId;
+  if (parent) router.push(`/c/${parent}`);
 }
 
 async function regenerate(message: { id: number }) {
@@ -627,6 +654,34 @@ onBeforeUnmount(() => window.removeEventListener("resize", resizeComposer));
 }
 
 .history-hint button:hover {
+  text-decoration: underline;
+}
+
+/* 分支提示条：贴在对话区顶部，一行高，不抢正文视觉 */
+.branch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  border-radius: 8px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  font-size: 12px;
+}
+
+.branch-banner .link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent, #7f77dd);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.branch-banner .link-btn:hover {
   text-decoration: underline;
 }
 

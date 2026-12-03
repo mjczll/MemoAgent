@@ -7,6 +7,7 @@ import {
   draftConversation,
   editConversationMessage,
   fetchConversationMessages,
+  forkConversation,
   getConversation,
   listConversations,
   isAbortError,
@@ -261,6 +262,17 @@ export const useConversationStore = defineStore("conversation", {
     async togglePin(id: number, pinned: boolean) {
       await pinConversation(id, pinned);
       await this.refresh();
+    },
+
+    /**
+     * 对话分支：从某条历史消息分叉出新对话。
+     * 后端复制该消息及之前的内容，原对话不动；返回新对话 id 供跳转。
+     * 这里不直接切换 current——跳转交给路由（/c/:id 会走 open），避免消息区闪两次。
+     */
+    async fork(id: number, messageId: number): Promise<number> {
+      const detail = await forkConversation(id, messageId);
+      await this.refresh();
+      return detail.id;
     },
 
     /** 重新生成某条助手回复：先清空气泡再往里流，视觉上就是「它重新想一遍」 */

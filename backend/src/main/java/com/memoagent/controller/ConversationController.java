@@ -134,6 +134,12 @@ public class ConversationController {
         return conversationService.editStream(id, messageId, request.getText());
     }
 
+    /** 对话分支：从某条历史消息分叉出新对话（该消息及之前的内容被复制，原对话不动）。 */
+    @PostMapping("/{id}/messages/{messageId}/fork")
+    public Result<ConversationDetailVO> fork(@PathVariable Long id, @PathVariable Long messageId) {
+        return Result.ok(conversationService.fork(id, messageId));
+    }
+
     @PostMapping("/{id}/messages/{messageId}/choice")
     public Result<ConversationDetailVO> choose(
             @PathVariable Long id,

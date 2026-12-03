@@ -21,6 +21,13 @@ public class ConversationDetailVO {
 
     private Long committedDiaryId;
 
+    /** 分支信息：来源对话 id / 标题 / 分叉点消息 id（原生对话为 null） */
+    private Long branchParentId;
+
+    private String branchParentTitle;
+
+    private Long branchPointMessageId;
+
     private LocalDateTime updatedAt;
 
     private List<ConversationMessageVO> messages = new ArrayList<>();

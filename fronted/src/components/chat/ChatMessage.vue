@@ -22,6 +22,22 @@
           </svg>
         </button>
         <button
+          v-if="message.role !== 'user'"
+          type="button"
+          class="msg-action"
+          data-tip="分叉出一条新对话"
+          aria-label="从此分叉新对话"
+          @click="emit('fork')"
+        >
+          <!-- 通用 git-branch 图标：主干一个节点，岔路出去一个节点，一眼可读 -->
+          <svg viewBox="0 0 24 24" style="stroke-width: 2" aria-hidden="true">
+            <line x1="6" y1="4" x2="6" y2="14.5" />
+            <circle cx="6" cy="18" r="2.6" />
+            <circle cx="18" cy="6" r="2.6" />
+            <path d="M18 8.6a9.4 9.4 0 0 1-9.4 9.4" />
+          </svg>
+        </button>
+        <button
           v-if="message.role === 'user'"
           type="button"
           class="msg-action"
@@ -69,6 +85,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "copy"): void;
+  (e: "fork"): void;
   (e: "edit"): void;
   (e: "regenerate"): void;
 }>();

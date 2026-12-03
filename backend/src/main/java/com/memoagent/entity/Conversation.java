@@ -32,6 +32,12 @@ public class Conversation {
 
     private Long committedDiaryId;
 
+    /** 对话分支：来源对话 id。null 表示原生对话（不是从别的对话分叉出来的） */
+    private Long branchParentId;
+
+    /** 对话分支：分叉点消息在「来源对话」中的 id，来源对话中该消息及之前的内容被复制进本对话 */
+    private Long branchPointMessageId;
+
     @TableLogic
     private Integer deleted;
 
