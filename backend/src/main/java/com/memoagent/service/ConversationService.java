@@ -71,6 +71,9 @@ public interface ConversationService {
      */
     ConversationDetailVO fork(Long id, Long messageId);
 
+    /** 丢弃当前草稿：清空 draftJson、状态回到进行中，对话本身与消息保留 */
+    ConversationDetailVO discardDraft(Long id);
+
     ConversationDetailVO choose(Long id, Long messageId, ConversationChoiceRequest request);
 
     ConversationDetailVO draft(Long id);

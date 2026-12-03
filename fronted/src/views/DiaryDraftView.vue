@@ -15,7 +15,7 @@
         </p>
       </div>
       <button type="button" class="btn" :disabled="!draft" @click="regenerate">重新整理</button>
-      <button type="button" class="btn" :disabled="!draft" @click="discard">丢弃</button>
+      <button type="button" class="btn" :disabled="!draft || discarding" @click="confirmDiscard = true">丢弃</button>
       <button type="button" class="btn primary" :disabled="!draft || saved" @click="save">
         {{ saved ? "已保存" : "保存" }}
       </button>
@@ -134,6 +134,21 @@
     >
       <button class="btn primary sm" @click="router.push('/')">回到首页</button>
     </EmptyState>
+
+    <!-- 与日记删除确认同款：ModalDialog + 危险按钮，说明丢弃的边界（对话保留，草稿内容清除） -->
+    <ModalDialog v-model="confirmDiscard" title="丢弃这份草稿？" width="460px">
+      <p class="small" style="margin: 0">
+        将丢弃《{{ draft?.title ?? "这份草稿" }}》的整理内容，这次对话回到进行中（聊天记录保留，之后可以重新整理）。该操作不可撤销。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%">
+          <button class="btn" @click="confirmDiscard = false">取消</button>
+          <button class="btn danger" :disabled="discarding" @click="discard">
+            {{ discarding ? "丢弃中…" : "确认丢弃" }}
+          </button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
@@ -141,9 +156,10 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { fetchRelated, type RecallHit } from "@/api/conversation";
+import { discardConversationDraft, fetchRelated, type RecallHit } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
+import ModalDialog from "@/components/base/ModalDialog.vue";
 import SuggestCombo from "@/components/base/SuggestCombo.vue";
 import { useConversationStore } from "@/stores/conversation";
 import { useLibraryStore } from "@/stores/library";
@@ -335,8 +351,23 @@ async function save() {
   }
 }
 
-function discard() {
-  ui.toast("草稿还在这次对话里，可以回到对话继续", "info");
-  router.push("/");
+/** 丢弃确认弹窗；丢弃走真删除接口（清 draft_json、状态回进行中），对话与消息保留 */
+const confirmDiscard = ref(false);
+const discarding = ref(false);
+
+async function discard() {
+  if (!store.current || discarding.value) return;
+  discarding.value = true;
+  try {
+    await discardConversationDraft(store.current.id);
+    confirmDiscard.value = false;
+    await store.refresh();
+    ui.toast("草稿已丢弃，对话回到进行中", "warn");
+    router.push("/");
+  } catch (error) {
+    ui.toast(errorMessage(error, "丢弃失败"), "error");
+  } finally {
+    discarding.value = false;
+  }
 }
 </script>

@@ -153,6 +153,12 @@ public class ConversationController {
         return Result.ok(conversationService.draft(id));
     }
 
+    /** 丢弃草稿：清空草稿内容、对话回到进行中；消息与对话本身保留 */
+    @DeleteMapping("/{id}/draft")
+    public Result<ConversationDetailVO> discardDraft(@PathVariable Long id) {
+        return Result.ok(conversationService.discardDraft(id));
+    }
+
     @PostMapping("/{id}/commit")
     public Result<CommitResult> commit(
             @PathVariable Long id,

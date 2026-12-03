@@ -149,6 +149,11 @@ export function deleteConversation(id: number | string): Promise<void> {
   return request<null>(`/api/conversations/${id}`, { method: "DELETE" }).then(() => undefined);
 }
 
+/** 丢弃草稿：清空草稿内容、对话回到进行中；消息与对话本身保留 */
+export function discardConversationDraft(id: number | string): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/api/conversations/${id}/draft`, { method: "DELETE" });
+}
+
 /** 只改标题，不刷新更新时间，避免改名后跳到列表顶部 */
 export function renameConversation(id: number | string, title: string): Promise<ConversationListItem> {
   const params = new URLSearchParams({ title });

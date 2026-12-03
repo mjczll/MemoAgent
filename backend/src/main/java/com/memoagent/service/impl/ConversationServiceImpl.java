@@ -182,6 +182,27 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public ConversationDetailVO discardDraft(Long id) {
+        Conversation conversation = requireOwned(id);
+        if (readDraft(conversation.getDraftJson()) == null) {
+            throw BusinessException.badRequest("这次对话没有可丢弃的草稿");
+        }
+        // updateById 默认跳过 null 字段，清空 draft_json 必须走显式 set
+        LocalDateTime now = LocalDateTime.now();
+        conversationMapper.update(null, Wrappers.<Conversation>lambdaUpdate()
+                .eq(Conversation::getId, conversation.getId())
+                .set(Conversation::getDraftJson, null)
+                .set(Conversation::getStatus, ACTIVE)
+                .set(Conversation::getUpdatedAt, now));
+        conversation.setDraftJson(null);
+        conversation.setStatus(ACTIVE);
+        conversation.setUpdatedAt(now);
+        // 草稿待确认的待办随之消失，广播刷新铃铛
+        todoStreamService.notifyAfterCommit();
+        return detail(conversation);
+    }
+
+    @Override
     public ConversationDetailVO send(Long id, ConversationMessageRequest request) {
         // 同 create：问答一轮含模型调用，不进事务；逐条写库各自提交，与流式路径一致
         return sendText(id, request.getText().trim());
