@@ -67,4 +67,21 @@ public class AsyncConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * 全量重建语义索引。单独一个池且只有 1 个线程：重建一次要跑几分钟，
+     * 不能挤占 vectorExecutor（否则日常保存的向量写入会被排在重建后面饿几分钟）。
+     * 重建入口有「进行中拒绝重复提交」守卫，队列里永远最多 1 个任务。
+     */
+    @Bean("reindexExecutor")
+    public Executor reindexExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.setQueueCapacity(1);
+        executor.setThreadNamePrefix("vector-reindex-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        return executor;
+    }
 }

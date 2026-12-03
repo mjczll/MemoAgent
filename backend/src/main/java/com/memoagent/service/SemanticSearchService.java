@@ -44,8 +44,11 @@ public class SemanticSearchService {
 
     private static final int MAX_TOP_K = 30;
 
-    /** 只挡明显不相关的命中，避免完全无关的查询也塞满 Top-K；可由 minScore 参数覆盖。 */
-    public static final double DEFAULT_MIN_SCORE = 0.1;
+    /**
+     * 搜索页默认阈值。实测这个模型的分值集中在 0.5–0.7，0.5 以下基本是弱相关，
+     * 只会稀释 Top-K 名额。内部调用方（召回、工具检索）各有更松的显式阈值，不受这里影响。
+     */
+    public static final double DEFAULT_MIN_SCORE = 0.5;
 
     /** 回填摘要的长度，避免把整篇正文塞进搜索结果 / 采访提示词。 */
     private static final int EXCERPT_MAX = 80;
@@ -57,8 +60,8 @@ public class SemanticSearchService {
     public static final int DEFAULT_SIMILAR_TOP_K = 5;
 
     /**
-     * 相似提醒的阈值。搜索页是用户主动查，弱相关也应该给出来；
-     * 详情页是系统主动推，太弱的相关只会变成噪音。实测这个模型的分布多在 0.5–0.7。
+     * 相似提醒的阈值。与搜索页同一档，再略高一点：详情页是系统主动推，
+     * 讲究少而准，太弱的相关只会变成噪音。实测这个模型的分布多在 0.5–0.7。
      */
     private static final double SIMILAR_MIN_SCORE = 0.55;
 

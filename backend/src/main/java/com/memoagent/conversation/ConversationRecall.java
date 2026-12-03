@@ -33,6 +33,12 @@ public class ConversationRecall {
     private static final int RECALL_TOP_K = 8;
 
     /**
+     * 召回是候选生成：结果列出来给用户挑、或给模型当参考，宁多勿漏。
+     * 刻意用比搜索页默认（0.5）松的值，不随 DEFAULT_MIN_SCORE 联动。
+     */
+    private static final double RECALL_MIN_SCORE = 0.1;
+
+    /**
      * 给模型的引用正文长度。搜索页只展示 80 字，但「回顾」要靠这段内容复述上次的做法，
      * 80 字往往只够说清标题，模型只能反问用户，所以要放宽。
      */
@@ -58,7 +64,7 @@ public class ConversationRecall {
             return List.of();
         }
         try {
-            SearchResultVO result = semanticSearchService.search(text, null, RECALL_TOP_K, null, RECALL_EXCERPT_MAX);
+            SearchResultVO result = semanticSearchService.search(text, null, RECALL_TOP_K, RECALL_MIN_SCORE, RECALL_EXCERPT_MAX);
             if (!result.isAvailable()) {
                 return findByKeywords(text);
             }

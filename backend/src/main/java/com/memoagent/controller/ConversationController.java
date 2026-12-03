@@ -12,6 +12,7 @@ import com.memoagent.dto.ConversationMessageRequest;
 import com.memoagent.service.ConversationService;
 import com.memoagent.vo.ConversationDetailVO;
 import com.memoagent.vo.ConversationListItemVO;
+import com.memoagent.vo.ConversationMessagesVO;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -54,8 +55,17 @@ public class ConversationController {
     }
 
     @GetMapping("/{id}")
-    public Result<ConversationDetailVO> get(@PathVariable Long id) {
-        return Result.ok(conversationService.get(id));
+    public Result<ConversationDetailVO> get(@PathVariable Long id,
+                                            @RequestParam(defaultValue = "true") boolean includeMessages) {
+        return Result.ok(conversationService.get(id, includeMessages));
+    }
+
+    /** 消息游标分页：首屏与向上翻历史共用，超长会话不再一次返回全部消息。 */
+    @GetMapping("/{id}/messages")
+    public Result<ConversationMessagesVO> messages(@PathVariable Long id,
+                                                   @RequestParam(required = false) Long before,
+                                                   @RequestParam(required = false) Integer size) {
+        return Result.ok(conversationService.page(id, before, size));
     }
 
     /** 草稿页「相关记录」召回：语义检索要过一次 embedding，独立端点让详情首屏不被拖慢。 */

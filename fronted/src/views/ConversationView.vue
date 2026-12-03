@@ -8,6 +8,11 @@
       <!-- 滚动区与右侧刻度轨道同属一个定位容器，刻度才不会跟着内容滚动 -->
       <div class="chat-wrap">
         <div ref="scrollRef" class="chat-scroll" @scroll="updateScrollState">
+        <!-- 向上翻历史：滚动到顶自动取更早的一页 -->
+        <div v-if="store.loadingOlder || store.hasMore" class="history-hint">
+          <template v-if="store.loadingOlder">正在载入更早的消息…</template>
+          <button v-else type="button" class="link-btn sm" @click="loadOlder">载入更早的消息</button>
+        </div>
         <template v-for="message in messages" :key="message.id">
           <div v-if="editingId === message.id" class="edit-box">
             <textarea
@@ -228,6 +233,26 @@ function updateScrollState() {
   if (!el) return;
   showToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight > 120;
   updateActiveNav();
+  // 接近顶部时补载更早的一页（分页守卫在 store 里，重复触发不会重复请求）
+  if (el.scrollTop < 80) void loadOlder();
+}
+
+/** 顶部插入内容后把视口钉回原来看的那条消息，不让滚动位置跳变 */
+async function loadOlder() {
+  const el = scrollRef.value;
+  if (!el || store.loadingOlder || !store.hasMore) return;
+  const prevHeight = el.scrollHeight;
+  const prevTop = el.scrollTop;
+  try {
+    await store.loadOlder();
+    await nextTick();
+    if (scrollRef.value === el) {
+      el.scrollTop = el.scrollHeight - prevHeight + prevTop;
+      updateScrollState();
+    }
+  } catch (error) {
+    ui.toast(errorMessage(error, "载入历史消息失败"), "error");
+  }
 }
 
 /** 当前读到哪一条：最后一个顶部已经划到栏顶附近（含）的提问 */
@@ -584,6 +609,25 @@ onBeforeUnmount(() => window.removeEventListener("resize", resizeComposer));
      这里两个都重置成 auto，让下面的伪元素规则接管宽度 */
   scrollbar-width: auto;
   scrollbar-color: auto;
+}
+
+/* 顶部翻历史提示：占一行但不抢眼 */
+.history-hint {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+
+.history-hint button {
+  border: none;
+  background: none;
+  color: var(--accent, #7f77dd);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.history-hint button:hover {
+  text-decoration: underline;
 }
 
 .thread-dock .chat-scroll::-webkit-scrollbar {

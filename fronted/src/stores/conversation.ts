@@ -6,6 +6,7 @@ import {
   deleteConversation,
   draftConversation,
   editConversationMessage,
+  fetchConversationMessages,
   getConversation,
   listConversations,
   isAbortError,
@@ -23,6 +24,9 @@ import {
 /** 后端还没生成出标题时的占位，与 ConversationTitleService.PLACEHOLDER 保持一致 */
 const NEW_TITLE = "新对话";
 
+/** 首屏与向上翻历史时每批取多少条消息 */
+const PAGE_SIZE = 50;
+
 interface ConversationState {
   sessions: ConversationListItem[];
   current: ConversationDetail | null;
@@ -30,6 +34,10 @@ interface ConversationState {
   sending: boolean;
   /** 每个会话各自的流式控制器：在 A 里等回复的同时可以去首页开 B */
   controllers: Record<number, AbortController>;
+  /** 消息是否还有更早的一页没加载（游标分页） */
+  hasMore: boolean;
+  /** 是否正在向上翻页取更早的消息 */
+  loadingOlder: boolean;
 }
 
 export const useConversationStore = defineStore("conversation", {
@@ -38,6 +46,8 @@ export const useConversationStore = defineStore("conversation", {
     current: null,
     sending: false,
     controllers: {},
+    hasMore: false,
+    loadingOlder: false,
   }),
 
   actions: {
@@ -45,9 +55,46 @@ export const useConversationStore = defineStore("conversation", {
       this.sessions = await listConversations();
     },
 
+    /** 首屏只要元信息 + 最新一页消息，超长会话不再一次扛全部历史 */
     async open(id: number | string) {
-      this.current = await getConversation(id);
+      const [detail, page] = await Promise.all([
+        getConversation(id, false),
+        fetchConversationMessages(id, undefined, PAGE_SIZE),
+      ]);
+      // records 是倒序（最新在前），展示要按时间正序
+      this.current = { ...detail, messages: [...page.records].reverse() };
+      this.hasMore = page.hasMore;
+      this.loadingOlder = false;
       this.syncSending();
+    },
+
+    /** 向上翻历史：游标 = 当前已加载里最早那条的 id。调用量由视图的滚动位置触发 */
+    async loadOlder() {
+      const current = this.current;
+      if (!current || !this.hasMore || this.loadingOlder || !current.messages.length) return;
+      this.loadingOlder = true;
+      try {
+        const oldestId = current.messages[0].id;
+        const page = await fetchConversationMessages(current.id, oldestId, PAGE_SIZE);
+        if (this.current?.id === current.id) {
+          current.messages = [...page.records].reverse().concat(current.messages);
+          this.hasMore = page.hasMore;
+        }
+      } finally {
+        this.loadingOlder = false;
+      }
+    },
+
+    /**
+     * 用一份带全部消息的 detail 替换当前会话（发送 / 选择 / 整理后的刷新）。
+     * 消息既然已经全量到手，分页游标随之失效。
+     */
+    applyDetail(detail: ConversationDetail) {
+      if (this.current?.id === detail.id) {
+        this.current = detail;
+        this.hasMore = false;
+        this.loadingOlder = false;
+      }
     },
 
     /** 把 sending 对齐到「当前会话有没有在跑」——切换会话后 UI 才不会卡在停止按钮上 */
@@ -75,6 +122,8 @@ export const useConversationStore = defineStore("conversation", {
           },
         ],
       };
+      // 新对话只有这一条本地消息，没有更早的历史可翻
+      this.hasMore = false;
       this.sessions = [
         { id: created.id, title, status: "active", updatedAt: now },
         ...this.sessions.filter((item) => item.id !== created.id),
@@ -142,7 +191,7 @@ export const useConversationStore = defineStore("conversation", {
         const detail = await streamConversationMessage(id, text, (chunk) => {
           if (live) live.text += chunk;
         }, controller.signal);
-        if (this.current?.id === detail.id) this.current = detail;
+        this.applyDetail(detail);
         await this.refresh();
         // 标题由后端在本轮结束后异步生成，生成完通过 SSE 推过来，不再轮询
         void this.watchTitle(id);
@@ -160,12 +209,12 @@ export const useConversationStore = defineStore("conversation", {
 
     async choose(messageId: number, choice: "accept" | "skip", knowledgeId?: number) {
       if (!this.current) return;
-      this.current = await chooseConversation(this.current.id, messageId, choice, knowledgeId);
+      this.applyDetail(await chooseConversation(this.current.id, messageId, choice, knowledgeId));
     },
 
     async draft() {
       if (!this.current) return null;
-      this.current = await draftConversation(this.current.id);
+      this.applyDetail(await draftConversation(this.current.id));
       await this.refresh();
       return this.current;
     },
@@ -188,7 +237,11 @@ export const useConversationStore = defineStore("conversation", {
         throw new Error("没有正在进行的对话");
       }
       const result = await commitConversation(this.current.id, payload);
-      this.current = await getConversation(this.current.id);
+      // 提交只改状态和草稿，不动消息：元信息按需刷新，已加载的消息页保留
+      const detail = await getConversation(this.current.id, false);
+      if (this.current.id === detail.id) {
+        this.current = { ...detail, messages: this.current.messages };
+      }
       await this.refresh();
       return result;
     },
@@ -226,7 +279,7 @@ export const useConversationStore = defineStore("conversation", {
           },
           controller.signal,
         );
-        if (this.current?.id === detail.id) this.current = detail;
+        this.applyDetail(detail);
         await this.refresh();
       } catch (error) {
         if (!isAbortError(error)) throw error;
@@ -269,7 +322,7 @@ export const useConversationStore = defineStore("conversation", {
           },
           controller.signal,
         );
-        if (this.current?.id === detail.id) this.current = detail;
+        this.applyDetail(detail);
         await this.refresh();
       } catch (error) {
         if (!isAbortError(error)) throw error;

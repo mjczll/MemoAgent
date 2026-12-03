@@ -8,6 +8,7 @@ import com.memoagent.dto.ConversationCreateRequest;
 import com.memoagent.dto.ConversationMessageRequest;
 import com.memoagent.vo.ConversationDetailVO;
 import com.memoagent.vo.ConversationListItemVO;
+import com.memoagent.vo.ConversationMessagesVO;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
@@ -18,7 +19,17 @@ public interface ConversationService {
 
     List<ConversationListItemVO> list();
 
-    ConversationDetailVO get(Long id);
+    /**
+     * 会话详情。includeMessages=false 时不带消息列表——首屏配合 messages 分页接口
+     * 只取最新一页，超长会话不再一次扛全部消息。
+     */
+    ConversationDetailVO get(Long id, boolean includeMessages);
+
+    /**
+     * 消息游标分页：before 传上一批最小的消息 id（不传 = 从最新开始），size 每批条数。
+     * records 按 id 倒序返回（最新在前），前端自行反转展示。
+     */
+    ConversationMessagesVO page(Long id, Long before, Integer size);
 
     /**
      * 草稿「相关记录」召回（语义检索，需调一次 embedding）。独立于 get：

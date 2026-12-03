@@ -102,8 +102,34 @@ export function createConversation(opening?: string): Promise<ConversationDetail
   });
 }
 
-export function getConversation(id: number | string): Promise<ConversationDetail> {
-  return request<ConversationDetail>(`/api/conversations/${id}`);
+export function getConversation(id: number | string, includeMessages = true): Promise<ConversationDetail> {
+  return request<ConversationDetail>(
+    `/api/conversations/${id}?includeMessages=${includeMessages}`,
+  );
+}
+
+/** 消息游标分页的一页。records 按 id 倒序（最新在前），hasMore 表示还有更早的消息 */
+export interface ConversationMessagesPage {
+  records: ConversationMessage[];
+  hasMore: boolean;
+}
+
+/**
+ * 取一页消息：before 传上一批最小的消息 id（不传 = 从最新开始）。
+ * 首屏取最新一页，向上翻历史时再取更早的，超长会话不再一次扛全部消息。
+ */
+export function fetchConversationMessages(
+  id: number | string,
+  before?: number,
+  size?: number,
+): Promise<ConversationMessagesPage> {
+  const params = new URLSearchParams();
+  if (before != null) params.set("before", String(before));
+  if (size != null) params.set("size", String(size));
+  const query = params.toString();
+  return request<ConversationMessagesPage>(
+    `/api/conversations/${id}/messages${query ? `?${query}` : ""}`,
+  );
 }
 
 /** 草稿「相关记录」召回：语义检索较慢，独立于详情接口由页面异步加载。 */

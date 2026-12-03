@@ -6,7 +6,7 @@ import lombok.Data;
 @Data
 public class TodoVO {
 
-    /** weekly-review：本周回顾待生成；drafts：草稿待确认 */
+    /** weekly-review：本周回顾待生成；drafts：草稿待确认；reindex：重建索引进行中；reindex-failed：重建失败待重试 */
     private String type;
 
     private String title;

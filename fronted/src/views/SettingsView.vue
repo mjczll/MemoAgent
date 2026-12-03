@@ -178,6 +178,20 @@
 
         <div class="item">
           <div class="item-main">
+            <div class="item-label">重建语义索引</div>
+            <div class="item-hint">
+              给全部日记 / 经验 / 知识重算向量。只有换过向量模型或重建过向量库后才需要，资产多时要等一会
+            </div>
+          </div>
+          <button class="link-btn" :disabled="reindexing" @click="reindex">
+            {{ reindexing ? "重建中…" : "重建" }}
+          </button>
+        </div>
+
+        <div class="hr" />
+
+        <div class="item">
+          <div class="item-main">
             <div class="item-label">清空本地设置</div>
             <div class="item-hint">
               只清浏览器里的会话与偏好，不会删除后端数据，也不会动 Obsidian 里的 Markdown 文件
@@ -263,6 +277,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import ToggleSwitch from "@/components/base/ToggleSwitch.vue";
 import { saveProfileApi } from "@/api/profile";
+import { fetchReindexStatus, reindexVector } from "@/api/vector";
 import { errorMessage } from "@/api/http";
 import { downloadObsidianZip, fetchObsidianPreview, type ObsidianPreview } from "@/api/obsidian";
 import { useLibraryStore } from "@/stores/library";
@@ -705,6 +720,10 @@ onBeforeUnmount(() => {
     clearInterval(statusTimer);
     statusTimer = undefined;
   }
+  if (reindexTimer !== undefined) {
+    clearInterval(reindexTimer);
+    reindexTimer = undefined;
+  }
   if (saveFlashTimer !== undefined) clearTimeout(saveFlashTimer);
   // 关页面前把待写的那一次落掉，避免「改完立刻走」丢改动
   if (saveTimer !== undefined) {
@@ -723,6 +742,8 @@ onMounted(async () => {
   }, 0);
   loadObsidian();
   loadPluginStatus();
+  // 上次离开页面时若有重建在跑，进页就把按钮锁回「重建中…」
+  void refreshReindexStatus();
   // 重载 Obsidian 后插件才开始心跳，这里轻量探一次就能把「离线」翻成「在线」
   statusTimer = window.setInterval(() => {
     if (plugin.value.paired && !pluginOnline.value) void loadPluginStatus();
@@ -756,6 +777,59 @@ async function resetSeed() {
     ui.toast(`已重新加载 ${library.diaries.length} 篇日记 / ${library.experiences.length} 条经验 / ${library.knowledge.length} 条知识`);
   } catch (error) {
     ui.toast(errorMessage(error, "重新加载失败，请确认后端是否正常"), "error");
+  }
+}
+
+/**
+ * 重建已异步化（2026-12-03）：提交后立即返回，进度实时显示在右上角待办铃铛，
+ * 完成时全局 toast。这里只负责把按钮锁到「重建中…」，后台每 5 秒查一次状态，
+ * 跑完就解锁——不在这页做进度条，避免和铃铛重复展示。
+ */
+const reindexing = ref(false);
+let reindexTimer: ReturnType<typeof setInterval> | undefined;
+
+async function refreshReindexStatus() {
+  try {
+    const status = await fetchReindexStatus();
+    setReindexing(status.phase === "running");
+  } catch {
+    // 状态查询失败不影响页面其他功能，按钮保持现状
+  }
+}
+
+function setReindexing(running: boolean) {
+  reindexing.value = running;
+  if (running && reindexTimer === undefined) {
+    reindexTimer = setInterval(() => void refreshReindexStatus(), 5_000);
+  }
+  if (!running && reindexTimer !== undefined) {
+    clearInterval(reindexTimer);
+    reindexTimer = undefined;
+  }
+}
+
+async function reindex() {
+  if (reindexing.value) return;
+  const ok = window.confirm(
+    "确定要重建语义索引吗？\n\n会给全部资产重新计算向量，期间搜索结果可能不完整。不会改动任何内容数据。",
+  );
+  if (!ok) return;
+  try {
+    const status = await reindexVector();
+    if (status.phase === "unavailable") {
+      ui.toast(status.message || "向量库未启用，无法重建", "warn");
+      return;
+    }
+    if (status.accepted === false) {
+      // 已在进行中：进入锁定状态等它跑完
+      setReindexing(true);
+      ui.toast(status.message || "重建已在进行中", "warn");
+      return;
+    }
+    setReindexing(true);
+    ui.toast("已开始重建，进度见右上角待办通知");
+  } catch (error) {
+    ui.toast(errorMessage(error, "重建提交失败，请确认后端是否正常"), "error");
   }
 }
 

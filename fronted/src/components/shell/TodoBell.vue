@@ -26,7 +26,7 @@
         <div v-if="error" class="todo-body todo-faint">加载失败：{{ error }}</div>
         <div v-else-if="loading && !loadedOnce" class="todo-body todo-faint">正在获取待办…</div>
         <div v-else-if="!todos.length" class="todo-body todo-faint">
-          暂无待办——草稿待确认和每周回顾到期后会出现在这里。
+          暂无待办——草稿待确认、每周回顾到期、重建索引进行中会出现在这里。
         </div>
 
         <template v-else>
@@ -55,6 +55,15 @@
                   {{ generating ? "正在生成…" : "生成本周回顾草稿" }}
                 </button>
               </span>
+              <span v-if="item.type === 'reindex-failed'" class="todo-action-row">
+                <button
+                  class="todo-action"
+                  :disabled="reindexing"
+                  @click.stop="startReindex"
+                >
+                  {{ reindexing ? "正在提交…" : "重试重建" }}
+                </button>
+              </span>
             </span>
             <span v-if="item.type === 'drafts'" class="todo-go">›</span>
           </button>
@@ -70,6 +79,7 @@ import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { fetchTodos, subscribeTodos } from "@/api/todos";
 import { generateWeeklyReview } from "@/api/conversation";
+import { reindexVector } from "@/api/vector";
 import { useUiStore } from "@/stores/ui";
 import type { TodoItem } from "@/types";
 
@@ -84,11 +94,21 @@ const loadedOnce = ref(false);
 const error = ref("");
 const todos = ref<TodoItem[]>([]);
 const generating = ref(false);
+const reindexing = ref(false);
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
   try {
-    todos.value = await fetchTodos();
+    const previous = todos.value;
+    const next = await fetchTodos();
+    // 重建完成提示：运行中的条目消失了（也没有变成失败条目），说明这次跑完了
+    if (
+      previous.some((item) => item.type === "reindex") &&
+      !next.some((item) => item.type === "reindex" || item.type === "reindex-failed")
+    ) {
+      ui.toast("向量索引重建完成");
+    }
+    todos.value = next;
     error.value = "";
     loadedOnce.value = true;
   } catch (err) {
@@ -122,6 +142,24 @@ async function generateReview() {
     load(true);
   } finally {
     generating.value = false;
+  }
+}
+
+async function startReindex() {
+  if (reindexing.value) return;
+  reindexing.value = true;
+  try {
+    const status = await reindexVector();
+    if (status.phase === "unavailable") {
+      ui.toast(status.message || "向量库未启用，无法重建", "warn");
+      return;
+    }
+    ui.toast("已重新开始重建，进度见这条待办");
+  } catch (err) {
+    ui.toast(errorMessage(err, "重建提交失败"), "error");
+  } finally {
+    reindexing.value = false;
+    load(true);
   }
 }
 
@@ -265,6 +303,12 @@ onBeforeUnmount(() => {
 }
 .todo-dot.drafts {
   background: var(--accent);
+}
+.todo-dot.reindex {
+  background: var(--accent);
+}
+.todo-dot.reindex-failed {
+  background: var(--danger);
 }
 .todo-main {
   flex: 1;

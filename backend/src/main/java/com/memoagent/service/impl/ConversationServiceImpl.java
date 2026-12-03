@@ -38,6 +38,7 @@ import com.memoagent.dto.KnowledgeDraftRequest;
 import com.memoagent.entity.Conversation;
 import com.memoagent.entity.ConversationMessage;
 import com.memoagent.exception.BusinessException;
+import com.memoagent.vo.ConversationMessagesVO;
 import com.memoagent.mapper.ConversationMapper;
 import com.memoagent.mapper.ConversationMessageMapper;
 import com.memoagent.service.ConversationService;
@@ -86,6 +87,10 @@ public class ConversationServiceImpl implements ConversationService {
     private static final String SKIP = "skip";
     private static final String DEFAULT_TITLE = ConversationTitleService.PLACEHOLDER;
 
+    /** 消息分页：单批默认与上限 */
+    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_SIZE = 200;
+
     private final ConversationMapper conversationMapper;
     private final ConversationMessageMapper messageMapper;
     private final ConversationModel conversationModel;
@@ -99,7 +104,6 @@ public class ConversationServiceImpl implements ConversationService {
     private final ObjectMapper objectMapper;
 
     @Override
-    @Transactional
     public ConversationDetailVO create(ConversationCreateRequest request) {
         Conversation conversation = new Conversation();
         conversation.setUserId(CurrentUser.id());
@@ -107,6 +111,8 @@ public class ConversationServiceImpl implements ConversationService {
         conversation.setStatus(ACTIVE);
         conversationMapper.insert(conversation);
         if (request != null && StringUtils.hasText(request.getOpening())) {
+            // 刻意不开事务：sendText 里有 embedding 和聊天模型两次外部调用，
+            // 占着事务会把 MySQL 连接和行锁挂满整个模型时长（流式路径本来就没有事务，行为一致）
             return sendText(conversation.getId(), request.getOpening().trim());
         }
         return detail(requireOwned(conversation.getId()));
@@ -149,8 +155,23 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    public ConversationDetailVO get(Long id) {
-        return detail(requireOwned(id));
+    public ConversationDetailVO get(Long id, boolean includeMessages) {
+        return detail(requireOwned(id), includeMessages);
+    }
+
+    @Override
+    public ConversationMessagesVO page(Long id, Long before, Integer size) {
+        Conversation conversation = requireOwned(id);
+        // 多取一条只为判断 hasMore，取完立刻裁掉
+        int limit = size == null || size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        List<ConversationMessage> rows = messageMapper.selectList(Wrappers.<ConversationMessage>lambdaQuery()
+                .eq(ConversationMessage::getConversationId, conversation.getId())
+                .lt(before != null, ConversationMessage::getId, before)
+                .orderByDesc(ConversationMessage::getId)
+                .last("limit " + (limit + 1)));
+        boolean hasMore = rows.size() > limit;
+        List<ConversationMessage> records = hasMore ? rows.subList(0, limit) : rows;
+        return new ConversationMessagesVO(records.stream().map(this::toMessage).toList(), hasMore);
     }
 
     @Override
@@ -161,8 +182,8 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    @Transactional
     public ConversationDetailVO send(Long id, ConversationMessageRequest request) {
+        // 同 create：问答一轮含模型调用，不进事务；逐条写库各自提交，与流式路径一致
         return sendText(id, request.getText().trim());
     }
 
@@ -309,8 +330,9 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    @Transactional
     public ConversationDetailVO draft(Long id) {
+        // 唯一的写操作是末尾 touch 那一次 UPDATE，自带原子性；
+        // 草稿模型要跑几十秒，不值得为它挂一个事务
         Conversation conversation = requireOpen(id);
         if (!conversationModel.available()) {
             throw BusinessException.badRequest("请先配置模型，再整理草稿");
@@ -392,8 +414,9 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    @Transactional
     public Long generateWeeklyReview() {
+        // 与 draft 同理：草稿模型调用在中间，写库只有末尾几条独立语句，不进事务。
+        // notifyAfterCommit 在无事务时走「立即广播」分支，行为正确。
         if (!conversationModel.available()) {
             throw BusinessException.badRequest("请先配置模型，再生成回顾");
         }
@@ -1017,6 +1040,10 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private ConversationDetailVO detail(Conversation conversation) {
+        return detail(conversation, true);
+    }
+
+    private ConversationDetailVO detail(Conversation conversation, boolean includeMessages) {
         ConversationDetailVO vo = new ConversationDetailVO();
         vo.setId(conversation.getId());
         vo.setTitle(conversation.getTitle());
@@ -1024,7 +1051,9 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setDraft(readDraft(conversation.getDraftJson()));
         vo.setCommittedDiaryId(conversation.getCommittedDiaryId());
         vo.setUpdatedAt(conversation.getUpdatedAt());
-        vo.setMessages(messages(conversation.getId()).stream().map(this::toMessage).toList());
+        if (includeMessages) {
+            vo.setMessages(messages(conversation.getId()).stream().map(this::toMessage).toList());
+        }
         // 「相关记录」召回已拆到 related(id) 独立端点：语义检索要过一次 embedding，
         // 留在这里会把详情首屏拖慢一个数量级，前端异步补齐面板。
         return vo;

@@ -77,6 +77,12 @@ public class AssetQueryTools {
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
 
+    /**
+     * 工具检索阈值。给模型找素材讲究宁多勿漏，松一些让模型自行过滤，
+     * 不随搜索页默认（0.5）联动。
+     */
+    private static final double TOOL_MIN_SCORE = 0.1;
+
     @Tool(
             name = "searchAssets",
             description = """
@@ -92,7 +98,7 @@ public class AssetQueryTools {
         }
         int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
         List<String> types = parseKinds(kinds);
-        SearchResultVO result = semanticSearchService.search(query.trim(), types, size, null);
+        SearchResultVO result = semanticSearchService.search(query.trim(), types, size, TOOL_MIN_SCORE);
         if (!result.isAvailable()) {
             return "检索暂不可用（" + (StringUtils.hasText(result.getNotice()) ? result.getNotice() : "向量库未启用")
                     + "），可以先让用户手动查找，或稍后再试。";

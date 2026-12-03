@@ -234,7 +234,7 @@ export interface ProfileSettings {
 
 /** 待办通知项（查询式动态计算，见 GET /api/todos） */
 export interface TodoItem {
-  type: "weekly-review" | "drafts";
+  type: "weekly-review" | "drafts" | "reindex" | "reindex-failed";
   title: string;
   description: string;
   scheduledAt?: string;
