@@ -166,7 +166,7 @@ select {
   border-right: 1px solid var(--line);
   background: var(--paper);
   overflow: hidden;
-  transition: width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* 折叠态：rail 收成窄图标列 */
@@ -2223,7 +2223,7 @@ details.fold .fold-body {
 .shell:not(.shell--collapsed) .thread-row .thread-title,
 .shell:not(.shell--collapsed) .thread-row .thread-kind,
 .shell:not(.shell--collapsed) .thread-row .thread-meta {
-  animation: rail-text-in 0.22s ease 0.08s backwards;
+  animation: rail-text-in 0.14s ease 0.04s backwards;
 }
 
 @keyframes rail-text-in {
