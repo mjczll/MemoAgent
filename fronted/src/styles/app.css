@@ -395,6 +395,8 @@ select {
   min-width: 0;
   height: 100%;
   overflow-y: auto;
+  /* 长代码块 / 长链接在窄屏下不许把页面撑出横向滚动，交给内部滚动区自行处理 */
+  overflow-x: hidden;
   position: relative;
   background: transparent;
   /* 主区占满整个 shell 宽度（不减去 rail 宽度，rail 是 absolute 浮在上面） */
@@ -1694,6 +1696,8 @@ details.fold .fold-body {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 窄屏 / 大缩放下弹窗与屏幕边缘留距，弹窗自身 width:100% 会自动收窄 */
+  padding: 16px;
   padding: 24px;
   background: rgba(0, 0, 0, 0.55);
 }
@@ -2081,6 +2085,10 @@ details.fold .fold-body {
   .split.left-wide {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* 浏览器放大到 ~110% 时给内容腾出更多横向空间 */
+  .main-inner {
+    padding: 16px 18px 48px;
+  }
 }
 
 @media (max-width: 860px) {
@@ -2095,6 +2103,15 @@ details.fold .fold-body {
   }
   .rail.open {
     transform: none;
+  }
+  /* 抽屉浮在上面，主区不再给侧栏留占位 padding（否则右侧内容被挤出屏幕） */
+  .main {
+    padding-left: 0;
+    transition: none;
+  }
+  /* 移动端只有抽屉形态，「折叠成图标栏」没有意义，隐藏折叠按钮避免状态错乱 */
+  .rail-toggle-btn {
+    display: none;
   }
   .menu-btn {
     display: grid;
@@ -2119,6 +2136,31 @@ details.fold .fold-body {
   }
   .bubble {
     max-width: 88%;
+  }
+}
+
+/* 手机竖屏：进一步收紧边距，浮层不许超出屏幕 */
+@media (max-width: 560px) {
+  .main-inner {
+    padding: 12px 12px 44px;
+  }
+  .topbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .bubble {
+    max-width: 92%;
+  }
+  /* 抽屉别占满整屏，右侧留一点露出主区，暗示可以点遮罩关闭 */
+  .rail {
+    width: min(286px, 86vw);
+    flex-basis: min(286px, 86vw);
+  }
+  /* 固定宽度的浮层在窄屏上一律收进可视区 */
+  .todo-panel,
+  .thread-menu,
+  .settings-panel {
+    max-width: calc(100vw - 24px);
   }
 }
 

@@ -45,6 +45,9 @@ const conversations = useConversationStore();
 const railOpen = ref(false);
 const railCollapsed = ref(false);
 
+/** 与 app.css 的抽屉断点一致：窄屏下侧栏只有抽屉形态，没有「折叠成图标栏」 */
+const mobileMq = window.matchMedia("(max-width: 860px)");
+
 const innerClass = computed(() => {
   const width = route.meta.width as string | undefined;
   if (width === "wide") return "wide";
@@ -73,6 +76,8 @@ function closeRail() {
 }
 
 function toggleCollapse() {
+  // 窄屏下折叠按钮已隐藏（CSS），这里是兜底：防止键盘焦点误触
+  if (mobileMq.matches) return;
   railCollapsed.value = !railCollapsed.value;
   if (!railCollapsed.value) railOpen.value = false;
 }
@@ -88,6 +93,13 @@ watch(
 onMounted(() => {
   useUiStore().hydrate();
   void useLibraryStore().hydrate();
+  // 桌面 ↔ 窄屏切换时清状态：进窄屏退出折叠态（抽屉里要显示完整内容）并收起抽屉
+  mobileMq.addEventListener("change", (event) => {
+    if (event.matches) {
+      railCollapsed.value = false;
+      railOpen.value = false;
+    }
+  });
 });
 </script>
 
