@@ -265,6 +265,7 @@ select {
   padding: 0;
   font-size: 10.5px;
   color: var(--faint);
+  white-space: nowrap;
 }
 
 /* 最近会话分组标题：整行可点击切换收起/展开 */
@@ -342,6 +343,11 @@ select {
   text-align: left;
   cursor: pointer;
   transition: background 0.14s, color 0.14s;
+}
+
+/* 导航文字禁止换行：折叠/展开的宽度动画期间栏很窄，不锁一行中文会逐字竖排折行 */
+.nav-item > span:not(.nav-ico) {
+  white-space: nowrap;
 }
 
 .nav-item:hover {
@@ -2201,6 +2207,32 @@ details.fold .fold-body {
 /* 折叠后顶部的展开按钮 —— 折叠态改为窄图标栏后，改用栏内折叠按钮展开，此处隐藏 */
 .rail-expand {
   display: none !important;
+}
+
+/* 展开→折叠：文字 display:none 瞬时隐藏，由宽度收起自然裁掉，无需处理。
+   折叠→展开：display 瞬时恢复时栏宽还停在 56px，中文会逐字竖排折行（中间帧很丑）——
+   给文字加延迟淡入，宽度动画前段仍透明、随后再淡入，竖排帧不可见。
+   这组选择器只在展开态命中，class 切换瞬间动画自动重放；折叠方向不命中、行为不变。 */
+.shell:not(.shell--collapsed) .rail-head .brand-text,
+.shell:not(.shell--collapsed) .rail-group,
+.shell:not(.shell--collapsed) .rail-toggle,
+.shell:not(.shell--collapsed) .thread-list,
+.shell:not(.shell--collapsed) .nav-item > span:not(.nav-ico),
+.shell:not(.shell--collapsed) .nav-item .count-pill,
+.shell:not(.shell--collapsed) .nav-item .nav-sub,
+.shell:not(.shell--collapsed) .thread-row .thread-title,
+.shell:not(.shell--collapsed) .thread-row .thread-kind,
+.shell:not(.shell--collapsed) .thread-row .thread-meta {
+  animation: rail-text-in 0.22s ease 0.08s backwards;
+}
+
+@keyframes rail-text-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* collapsed 时 rail 收成窄图标列，不影响主区布局 */
