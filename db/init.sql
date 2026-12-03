@@ -6,6 +6,10 @@
 -- 必须单独写脚本手动执行，增量脚本统一放 docs/sql/（按日期命名）。
 --
 -- 本文件是「全新环境一次建好」的唯一来源，必须与 backend 的 entity 包保持一致。
+-- 已合并的存量结构变更（对应 docs/sql/ 增量脚本，2026-12-03 核对）：
+--   diary.kind 已整体移除（代码与实体均无此字段）——对应 2026-11-18_align_diary_kind.sql
+--   profile 的 goal_weekly / reminder_time / auto_suggest_knowledge 死列不再创建
+--   全部 20 表统一 utf8mb4_unicode_ci——对应 2026-12-03_unify_collation.sql
 -- 当前包含 20 张表：
 --   内容资产  diary / experience / knowledge / diary_candidate
 --   标签关系  tag / diary_tag / experience_tag / knowledge_tag

@@ -751,8 +751,12 @@ async function exportObsidianZip() {
 }
 
 async function resetSeed() {
-  await library.resetToSeed();
-  ui.toast("已从后端重新加载日记 / 经验 / 知识");
+  try {
+    await library.resetToSeed();
+    ui.toast(`已重新加载 ${library.diaries.length} 篇日记 / ${library.experiences.length} 条经验 / ${library.knowledge.length} 条知识`);
+  } catch (error) {
+    ui.toast(errorMessage(error, "重新加载失败，请确认后端是否正常"), "error");
+  }
 }
 
 function clearAll() {

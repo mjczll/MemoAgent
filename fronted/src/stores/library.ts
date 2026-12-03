@@ -45,6 +45,27 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
   return next;
 }
 
+/** 单页大小。全量拉取用，200 是列表页后端分页的合理上限 */
+const PAGE_SIZE = 200;
+/** 页数兜底：200 × 100 = 2 万条，超过这个量就该改成真正的懒加载而不是继续翻页 */
+const MAX_PAGES = 100;
+
+/**
+ * 按页拉全量。以前写死 size: 100，超过 100 条后列表和统计就停在 100 且没有任何提示。
+ * 这里根据响应里的 total 继续翻页，直到拿满；接口异常直接抛给调用方。
+ */
+async function fetchAllPages<T>(
+  fetchPage: (page: number) => Promise<{ records: T[]; total: number }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const result = await fetchPage(page);
+    out.push(...result.records);
+    if (result.records.length === 0 || out.length >= result.total) break;
+  }
+  return out;
+}
+
 /** 知识资产库：日记 / 经验 / 知识均走后端 */
 export const useLibraryStore = defineStore("library", {
   state: (): LibraryState => ({
@@ -152,11 +173,10 @@ export const useLibraryStore = defineStore("library", {
     async refreshDiaries() {
       this.diariesLoading = true;
       try {
-        const page = await listDiaries({ page: 1, size: 100, sort: "desc" });
-        this.diaries = page.records;
+        this.diaries = await fetchAllPages((page) => listDiaries({ page, size: PAGE_SIZE, sort: "desc" }));
         this.diariesError = null;
       } catch (error) {
-        this.diaries = [];
+        // 刷新失败时保留旧数据：清空会让列表页和统计瞬间归零，误导用户以为数据丢了
         this.diariesError = errorMessage(error, "日记列表加载失败");
       } finally {
         this.diariesLoading = false;
@@ -165,22 +185,18 @@ export const useLibraryStore = defineStore("library", {
 
     async refreshExperiences() {
       try {
-        const page = await listExperiences({ page: 1, size: 100 });
-        this.experiences = page.records;
+        this.experiences = await fetchAllPages((page) => listExperiences({ page, size: PAGE_SIZE }));
         this.experiencesError = null;
       } catch (error) {
-        this.experiences = [];
         this.experiencesError = errorMessage(error, "经验列表加载失败");
       }
     },
 
     async refreshKnowledge() {
       try {
-        const page = await listKnowledge({ page: 1, size: 100 });
-        this.knowledge = page.records;
+        this.knowledge = await fetchAllPages((page) => listKnowledge({ page, size: PAGE_SIZE }));
         this.knowledgeError = null;
       } catch (error) {
-        this.knowledge = [];
         this.knowledgeError = errorMessage(error, "知识列表加载失败");
       }
     },
@@ -219,8 +235,16 @@ export const useLibraryStore = defineStore("library", {
       }
     },
 
+    /**
+     * 重新加载资产（旧名 resetToSeed，「seed」是前端写死假数据时代的遗留称呼）。
+     * 任一类资产失败就抛错，让调用方弹失败提示——以前失败会被吞掉照样报成功。
+     */
     async resetToSeed() {
       await this.hydrate();
+      const failed = [this.diariesError, this.experiencesError, this.knowledgeError].filter(Boolean);
+      if (failed.length) {
+        throw new Error(failed.join("；"));
+      }
     },
 
     search(query: string, limit = 8): LibraryHit[] {
@@ -245,7 +269,6 @@ export const useLibraryStore = defineStore("library", {
         content: diaryContent,
         summary: draft.summary,
         date: draft.date,
-        kind: draft.kind,
         origin: "interview",
         tags: [...draft.tags],
       });
