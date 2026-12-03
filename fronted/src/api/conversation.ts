@@ -63,6 +63,8 @@ export interface RecallHit {
   id: number;
   title: string;
   excerpt?: string;
+  /** 余弦相似度 0~1；关键词兜底时为 null，不展示匹配度 */
+  score?: number | null;
 }
 
 export interface ConversationDetail {

@@ -107,6 +107,7 @@
                 :disabled="item.type === 'knowledge' && !autoExtract"
               />
               <span class="small">{{ relationLabel(item.type) }} · {{ item.title }}</span>
+              <span v-if="item.score != null" class="related-score">{{ Math.round(item.score * 100) }}%</span>
             </label>
             <p v-if="relatedLoading" class="small faint">正在查找相关记录…</p>
             <p v-else-if="!related.length" class="small faint">没有对上已有的日记、经验或知识。保存后只会留下这次新写的日记和经验。</p>

@@ -666,6 +666,18 @@ select {
   padding: 12px;
 }
 
+/* 草稿页「相关记录」每条后面的匹配度徽标（语义召回才有，关键词兜底不显示） */
+.related-score {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--mute);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .grid {
   display: grid;
   gap: 14px;

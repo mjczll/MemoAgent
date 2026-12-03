@@ -39,6 +39,13 @@ public class ConversationRecall {
     private static final double RECALL_MIN_SCORE = 0.1;
 
     /**
+     * 草稿页「相关记录」专用的展示阈值，比候选生成严：这里是给人看、让人勾的，
+     * 弱相关的条目只会变成勾选噪音（用户看到一堆 Redis 测试数据和记账草稿并排）。
+     * 低于它的直接不出现在面板里，宁可显示「没有对上」。
+     */
+    public static final double RELATED_MIN_SCORE = 0.45;
+
+    /**
      * 给模型的引用正文长度。搜索页只展示 80 字，但「回顾」要靠这段内容复述上次的做法，
      * 80 字往往只够说清标题，模型只能反问用户，所以要放宽。
      */
@@ -60,11 +67,19 @@ public class ConversationRecall {
      * 这是故障兜底，不是 Hybrid Search（混合检索是文档第 15 节的后置项）。
      */
     public List<RecallHit> find(String text) {
+        return find(text, RECALL_MIN_SCORE);
+    }
+
+    /**
+     * @param minScore 语义召回的相似度下限。候选生成用 0.1（宁多勿漏），
+     *                 给用户看的面板传 {@link #RELATED_MIN_SCORE} 收紧噪音。
+     */
+    public List<RecallHit> find(String text, double minScore) {
         if (!StringUtils.hasText(text)) {
             return List.of();
         }
         try {
-            SearchResultVO result = semanticSearchService.search(text, null, RECALL_TOP_K, RECALL_MIN_SCORE, RECALL_EXCERPT_MAX);
+            SearchResultVO result = semanticSearchService.search(text, null, RECALL_TOP_K, minScore, RECALL_EXCERPT_MAX);
             if (!result.isAvailable()) {
                 return findByKeywords(text);
             }
@@ -74,7 +89,7 @@ public class ConversationRecall {
                     continue;
                 }
                 hits.add(new RecallHit(hit.getKind(), hit.getId(), hit.getTitle(),
-                        hit.getExcerpt(), hit.getSummary()));
+                        hit.getExcerpt(), hit.getSummary(), hit.getScore()));
             }
             return hits;
         } catch (RuntimeException exception) {
@@ -133,7 +148,7 @@ public class ConversationRecall {
                 .and(item -> match(item, keywords, Diary::getTitle, Diary::getSummary, Diary::getContent))
                 .orderByDesc(Diary::getDiaryDate)).getRecords()) {
             String brief = Texts.truncate(diary.getSummary(), 80);
-            hits.add(new RecallHit("diary", diary.getId(), diary.getTitle(), brief, brief));
+            hits.add(new RecallHit("diary", diary.getId(), diary.getTitle(), brief, brief, null));
         }
         return hits;
     }
@@ -146,7 +161,7 @@ public class ConversationRecall {
                 .orderByDesc(Experience::getCreatedAt)).getRecords()) {
             hits.add(new RecallHit("experience", experience.getId(), experience.getTitle(),
                     Texts.truncate(experience.getProblem(), 80),
-                    Texts.truncate(experience.getLesson(), 80)));
+                    Texts.truncate(experience.getLesson(), 80), null));
         }
         return hits;
     }
@@ -158,7 +173,7 @@ public class ConversationRecall {
                 .and(item -> match(item, keywords, Knowledge::getTitle, Knowledge::getSummary, Knowledge::getContent))
                 .orderByDesc(Knowledge::getUpdatedAt)).getRecords()) {
             String brief = Texts.truncate(knowledge.getSummary(), 80);
-            hits.add(new RecallHit("knowledge", knowledge.getId(), knowledge.getTitle(), brief, brief));
+            hits.add(new RecallHit("knowledge", knowledge.getId(), knowledge.getTitle(), brief, brief, null));
         }
         return hits;
     }

@@ -1113,7 +1113,8 @@ public class ConversationServiceImpl implements ConversationService {
             return List.of();
         }
         return conversationRecall.find(
-                String.join("\n", DraftSanitizer.storyLines(userLines(conversation.getId()))));
+                String.join("\n", DraftSanitizer.storyLines(userLines(conversation.getId()))),
+                ConversationRecall.RELATED_MIN_SCORE);
     }
 
     private ConversationListItemVO toListItem(Conversation conversation) {
