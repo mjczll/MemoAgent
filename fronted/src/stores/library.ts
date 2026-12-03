@@ -24,7 +24,7 @@ import {
 import { errorMessage } from "@/api/http";
 import type { Diary, DiaryDraft, Experience, Knowledge } from "@/types";
 import { todayISO, truncate } from "@/lib/format";
-import { searchLibrary, type LibraryData, type LibraryHit } from "@/lib/search";
+import type { LibraryData } from "@/lib/search";
 
 interface LibraryState {
   diaries: Diary[];
@@ -47,7 +47,7 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
 
 /** 单页大小。全量拉取用，200 是列表页后端分页的合理上限 */
 const PAGE_SIZE = 200;
-/** 页数兜底：200 × 100 = 2 万条，超过这个量就该改成真正的懒加载而不是继续翻页 */
+/** 页数兜底：200 × 100 = 2 万条，够用且防止 total 异常时死循环 */
 const MAX_PAGES = 100;
 
 /**
@@ -245,10 +245,6 @@ export const useLibraryStore = defineStore("library", {
       if (failed.length) {
         throw new Error(failed.join("；"));
       }
-    },
-
-    search(query: string, limit = 8): LibraryHit[] {
-      return searchLibrary(query, this.data, limit);
     },
 
     async saveDraft(
