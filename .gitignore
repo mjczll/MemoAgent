@@ -8,3 +8,4 @@
 /.workbuddy/
 # 后端运行日志（logging.file.name 指向这里）
 /logs/
+/scripts/verify-resume.mjs

@@ -214,8 +214,21 @@ public class ConversationServiceImpl implements ConversationService {
     public SseEmitter resumeTurn(Long id, String turnId, long offset) {
         Conversation conversation = requireOwned(id);
         String status = buffer.status(id, turnId);
-        if (status == null) {
-            throw BusinessException.notFound("该轮生成已结束或状态过期，请刷新对话");
+        // 轮已结束或缓冲过期：不抛 404 —— SSE 请求的错误 JSON 无法按 text/event-stream
+        // 协商（Accept 不兼容时会烂成 500 空响应，前端拿不到详情退回重拉）。
+        // 直接推 done + 数据库现状：前端续播逻辑把 done 当成功，applyDetail 一步到位。
+        if (status == null || !StreamTurnBuffer.RUNNING.equals(status)) {
+            SseEmitter settled = new SseEmitter(30_000L);
+            resumeExecutor.execute(() -> {
+                try {
+                    settled.send(SseEmitter.event().name("done")
+                            .data(writeJson(detail(conversation)), MediaType.APPLICATION_JSON));
+                    settled.complete();
+                } catch (Exception exception) {
+                    completeQuietly(settled);
+                }
+            });
+            return settled;
         }
         // 孤儿轮：缓冲说 RUNNING 但注册表里没有——后端在生成中途重启过，没人收尾。
         // 抢到收尾权（Redis setIfAbsent 锁，防多个续播连接重复落库）的那次连接负责善后

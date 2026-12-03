@@ -244,7 +244,7 @@ export const useConversationStore = defineStore("conversation", {
         // 意外断流：优先 Redis 续播（生成还在后端跑），拿不到 turnId 或续播失败
         // 才退回重拉数据库（半截内容已由后端在断流收尾时落库）
         const recovered = turnId
-          ? await this.resumeTurnStream(id, turnId, received, live)
+          ? await this.resumeTurnStreamWithRetry(id, turnId, received, live)
           : null;
         if (recovered) {
           this.applyDetail(recovered);
@@ -290,6 +290,29 @@ export const useConversationStore = defineStore("conversation", {
         delete this.controllers[id];
         this.syncSending();
       }
+    },
+
+    /**
+     * 断线续播（带离线重试）：网络闪断时，原始流的失败和首次续播尝试通常都
+     * 落在断网窗口里，直接放弃会错过后端还在跑的生成。这里在浏览器仍处于
+     * 离线状态时每 2 秒重试一次（最多 3 次）；一旦在线还失败，说明轮已结束
+     * 或接口异常，立即交回调用方的重拉兜底。
+     */
+    async resumeTurnStreamWithRetry(
+      id: number,
+      turnId: string,
+      offset: number,
+      live: ConversationMessage | null,
+    ): Promise<ConversationDetail | null> {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        const recovered = await this.resumeTurnStream(id, turnId, offset, live);
+        if (recovered) return recovered;
+        if (navigator.onLine) break;
+      }
+      return null;
     },
 
     async choose(messageId: number, choice: "accept" | "skip", knowledgeId?: number) {
@@ -393,7 +416,7 @@ export const useConversationStore = defineStore("conversation", {
           return;
         }
         const recovered = turnId
-          ? await this.resumeTurnStream(id, turnId, received, live)
+          ? await this.resumeTurnStreamWithRetry(id, turnId, received, live)
           : null;
         if (recovered) {
           this.applyDetail(recovered);
@@ -460,7 +483,7 @@ export const useConversationStore = defineStore("conversation", {
           return;
         }
         const recovered = turnId
-          ? await this.resumeTurnStream(id, turnId, received, live)
+          ? await this.resumeTurnStreamWithRetry(id, turnId, received, live)
           : null;
         if (recovered) {
           this.applyDetail(recovered);
