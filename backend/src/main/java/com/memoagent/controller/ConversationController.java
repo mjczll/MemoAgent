@@ -134,6 +134,21 @@ public class ConversationController {
         return conversationService.editStream(id, messageId, request.getText());
     }
 
+    /** 用户主动停止进行中的一轮生成。没有进行中的轮时幂等成功。 */
+    @PostMapping("/{id}/turns/stop")
+    public Result<Void> stopTurn(@PathVariable Long id) {
+        conversationService.stopTurn(id);
+        return Result.ok(null);
+    }
+
+    /** 断线续播：凭 turnId 与已收 chunk 数从 Redis 缓冲补发剩余增量，结束时推 done。 */
+    @GetMapping(value = "/{id}/turns/{turnId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter resumeTurn(@PathVariable Long id,
+                                 @PathVariable String turnId,
+                                 @RequestParam(name = "offset", defaultValue = "0") long offset) {
+        return conversationService.resumeTurn(id, turnId, offset);
+    }
+
     /** 对话分支：从某条历史消息分叉出新对话（该消息及之前的内容被复制，原对话不动）。 */
     @PostMapping("/{id}/messages/{messageId}/fork")
     public Result<ConversationDetailVO> fork(@PathVariable Long id, @PathVariable Long messageId) {

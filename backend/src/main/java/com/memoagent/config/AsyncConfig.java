@@ -84,4 +84,21 @@ public class AsyncConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * 断线续播轮询。每个续播连接占用一个线程直到该轮结束（秒级到一两分钟），
+     * 核心数 0 + 同步队列：按需起线程、闲时回收，量级就是「同时有几个断线用户」。
+     */
+    @Bean("resumeExecutor")
+    public Executor resumeExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(0);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(0);
+        executor.setKeepAliveSeconds(60);
+        executor.setThreadNamePrefix("stream-resume-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        return executor;
+    }
 }

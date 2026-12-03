@@ -43,6 +43,8 @@ import com.memoagent.mapper.ConversationMapper;
 import com.memoagent.mapper.ConversationMessageMapper;
 import com.memoagent.service.ConversationService;
 import com.memoagent.service.DiaryService;
+import com.memoagent.service.StreamTurnBuffer;
+import com.memoagent.service.StreamTurnRegistry;
 import com.memoagent.service.TodoStreamService;
 import com.memoagent.service.ExperienceService;
 import com.memoagent.service.KnowledgeService;
@@ -52,6 +54,7 @@ import com.memoagent.vo.ConversationListItemVO;
 import com.memoagent.vo.ConversationMessageVO;
 import com.memoagent.vo.DiaryDetailVO;
 import com.memoagent.vo.ExperienceDetailVO;
+import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
@@ -63,9 +66,12 @@ import reactor.core.Disposable;
 
 import java.io.IOException;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.LinkedHashSet;
@@ -102,6 +108,14 @@ public class ConversationServiceImpl implements ConversationService {
     private final KnowledgeService knowledgeService;
     private final TodoStreamService todoStreamService;
     private final ObjectMapper objectMapper;
+
+    /** 流式内容缓冲与活跃轮注册表：断线续播的两大件（Redis 故障时整体降级） */
+    private final StreamTurnBuffer buffer;
+    private final StreamTurnRegistry registry;
+
+    /** 续播轮询线程池；名字注入而非构造注入（无 lombok.config，@Qualifier 不会被 Lombok 复制） */
+    @Resource(name = "resumeExecutor")
+    private Executor resumeExecutor;
 
     @Override
     public ConversationDetailVO create(ConversationCreateRequest request) {
@@ -179,6 +193,77 @@ public class ConversationServiceImpl implements ConversationService {
         requireOwned(id);
         conversationMapper.deleteById(id);
         todoStreamService.notifyChanged();
+    }
+
+    /** 用户主动停止进行中的一轮生成：半截内容落库，轮次终结。没有进行中的轮时幂等成功。 */
+    @Override
+    public void stopTurn(Long id) {
+        requireOwned(id);
+        StreamTurnRegistry.LiveTurn live = registry.findByConversation(id);
+        if (live != null) {
+            live.stopAction().run();
+        }
+    }
+
+    /**
+     * 断线续播：凭 turnId（首个 start 事件下发的钥匙）与已收 chunk 数，从 Redis 缓冲
+     * 补发剩余增量，轮次结束后把数据库里的最终详情推给前端。
+     * 状态过期（TTL / Redis 重启 / 从未缓冲）抛 404，前端退回从数据库拉全量。
+     */
+    @Override
+    public SseEmitter resumeTurn(Long id, String turnId, long offset) {
+        Conversation conversation = requireOwned(id);
+        String status = buffer.status(id, turnId);
+        if (status == null) {
+            throw BusinessException.notFound("该轮生成已结束或状态过期，请刷新对话");
+        }
+        // 孤儿轮：缓冲说 RUNNING 但注册表里没有——后端在生成中途重启过，没人收尾。
+        // 抢到收尾权（Redis setIfAbsent 锁，防多个续播连接重复落库）的那次连接负责善后
+        if (StreamTurnBuffer.RUNNING.equals(status)
+                && registry.get(turnId) == null
+                && buffer.claimSettle(id, turnId)) {
+            List<String> chunks = buffer.readFrom(id, turnId, 0);
+            String text = chunks == null ? "" : String.join("", chunks).strip();
+            if (StringUtils.hasText(text)) {
+                MessagePayload payload = new MessagePayload();
+                payload.setReady(false);
+                insertMessage(id, ASSISTANT, TurnSanitizer.INTERVIEW, StreamTextCleaner.clean(text), payload);
+                touch(conversation);
+                offerTitle(conversation);
+            }
+            buffer.markDone(id, turnId, StringUtils.hasText(text) ? StreamTurnBuffer.DONE : StreamTurnBuffer.FAILED);
+        }
+        SseEmitter emitter = new SseEmitter(180_000L);
+        long from = Math.max(offset, 0);
+        resumeExecutor.execute(() -> streamResumedChunks(emitter, conversation, turnId, from));
+        return emitter;
+    }
+
+    /** 续播循环：补发存量 → 轮询增量（200ms）→ 终态后推 done。全程只读 Redis，不碰生成管线。 */
+    private void streamResumedChunks(SseEmitter emitter, Conversation conversation, String turnId, long offset) {
+        Long conversationId = conversation.getId();
+        long cursor = offset;
+        try {
+            while (true) {
+                List<String> chunks = buffer.readFrom(conversationId, turnId, cursor);
+                if (chunks != null && !chunks.isEmpty()) {
+                    for (String chunk : chunks) {
+                        emitter.send(SseEmitter.event().name("token").data(writeJson(java.util.Map.of("text", chunk))));
+                    }
+                    cursor += chunks.size();
+                }
+                String status = buffer.status(conversationId, turnId);
+                // null = key 过期或 Redis 中途挂了：续播没法继续，把数据库里的现状交给前端兜底
+                if (status == null || !StreamTurnBuffer.RUNNING.equals(status)) {
+                    emitter.send(SseEmitter.event().name("done").data(writeJson(detail(conversation)), MediaType.APPLICATION_JSON));
+                    emitter.complete();
+                    return;
+                }
+                Thread.sleep(200);
+            }
+        } catch (Exception exception) {
+            completeQuietly(emitter);
+        }
     }
 
     @Override
@@ -294,6 +379,32 @@ public class ConversationServiceImpl implements ConversationService {
         return detail(branch);
     }
 
+    /** 一轮生成在内存里的完整上下文：注册、停止、断连判断、收尾落库都围着它转 */
+    private static final class ActiveTurn {
+        final String turnId;
+        final Conversation conversation;
+        final SseEmitter emitter;
+        final TurnTools tools;
+        final List<String> keywords;
+        final StringBuilder visible = new StringBuilder();
+        final AtomicReference<Disposable> subscription = new AtomicReference<>();
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        /** 客户端断开后置位：不再往死掉的 emitter 上浪费 send */
+        final AtomicBoolean clientGone = new AtomicBoolean(false);
+        /** false = Redis 不可用未缓冲，一切行为退回「断连即止损」的旧模式 */
+        final boolean buffered;
+
+        ActiveTurn(String turnId, Conversation conversation, SseEmitter emitter,
+                   TurnTools tools, List<String> keywords, boolean buffered) {
+            this.turnId = turnId;
+            this.conversation = conversation;
+            this.emitter = emitter;
+            this.tools = tools;
+            this.keywords = keywords;
+            this.buffered = buffered;
+        }
+    }
+
     /** 一轮问答的流式执行：召回、拼提示词、调模型、收尾落库。新发、重生成、改后重发共用。 */
     private SseEmitter runTurn(Conversation conversation, String text) {
         if (DRAFTED.equals(conversation.getStatus())) {
@@ -304,56 +415,100 @@ public class ConversationServiceImpl implements ConversationService {
         List<RecallHit> hits = conversationRecall.find(text);
         String prompt = turnPrompt(conversation.getId(), text, hits);
         TurnTools tools = new TurnTools(hits);
+
+        // 同对话并发守卫：断连后生成还在继续跑，前端刷新页面会丢掉本地守卫，这里必须兜住
+        if (registry.findByConversation(conversation.getId()) != null) {
+            throw BusinessException.badRequest("上一条回复还在生成中，等它结束再发");
+        }
+
+        String turnId = UUID.randomUUID().toString();
+        // Redis 不可用时 buffered=false：断连退回「止损」旧行为，在线推送不受影响
+        boolean buffered = buffer.start(conversation.getId(), turnId);
         SseEmitter emitter = new SseEmitter(180_000L);
-        StringBuilder visible = new StringBuilder();
-        AtomicBoolean finished = new AtomicBoolean(false);
-        AtomicReference<Disposable> subscription = new AtomicReference<>();
-        Runnable stop = () -> {
-            Disposable disposable = subscription.get();
+        ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered);
+
+        // 用户主动停止：dispose 订阅 + 半截内容落库。error 回调里的取消异常也会走到这，finished 标志防重入
+        Runnable stopAction = () -> {
+            Disposable disposable = turn.subscription.get();
             if (disposable != null) {
                 disposable.dispose();
             }
-            finishStream(emitter, finished, conversation, tools, keywords, visible, false, true);
+            finishTurn(turn, false, true);
         };
+
+        // 先把 turnId 发给前端——这是断线续播的钥匙；发失败说明连接本来就有问题
+        try {
+            emitter.send(SseEmitter.event().name("start").data(writeJson(java.util.Map.of("turnId", turnId))));
+        } catch (IOException exception) {
+            turn.clientGone.set(true);
+        }
+
         emitter.onTimeout(() -> {
-            finishStream(emitter, finished, conversation, tools, keywords, visible, true, false);
-            Disposable disposable = subscription.get();
-            if (disposable != null) {
-                disposable.dispose();
+            if (!buffered) {
+                // 旧模式：推送超时 = 整轮结束
+                finishTurn(turn, true, false);
+                Disposable disposable = turn.subscription.get();
+                if (disposable != null) {
+                    disposable.dispose();
+                }
             }
+            // 续播模式：emitter 超时只是这条推送连接寿终，生成继续，完成后照常落库
         });
-        emitter.onError(error -> stop.run());
+        emitter.onError(error -> {
+            if (!buffered) {
+                stopAction.run();
+            }
+            // 续播模式：客户端断开，生成继续写 Redis，前端回来凭偏移量续播
+        });
         emitter.onCompletion(() -> {
-            Disposable disposable = subscription.get();
-            if (disposable != null) {
-                disposable.dispose();
+            if (!buffered) {
+                Disposable disposable = turn.subscription.get();
+                if (disposable != null) {
+                    disposable.dispose();
+                }
             }
         });
         // 只读查询按轮包装：listAssets 的结果要同时进 refs，页面才有引用胶囊
         TurnAssetTools assetTools = new TurnAssetTools(assetQueryTools, tools);
-        subscription.set(conversationModel.streamReply(prompt, tools, assetTools).subscribe(
-                token -> {
-                    if (token != null && !token.isEmpty()) {
-                        // visible 保留原始内容，收尾时统一清洗；推到前端的先剥掉工具标记
-                        visible.append(token);
-                        String safe = StreamTextCleaner.cleanChunk(token);
-                        if (StringUtils.hasText(safe) && !emitVisible(emitter, safe)) {
-                            stop.run();
-                        }
-                    }
-                },
-                error -> {
-                    if (finished.get()) {
-                        return;
-                    }
-                    if (stopped(error)) {
-                        stop.run();
-                        return;
-                    }
-                    log.warn("Conversation stream failed", error);
-                    finishStream(emitter, finished, conversation, tools, keywords, visible, true, false);
-                },
-                () -> finishStream(emitter, finished, conversation, tools, keywords, visible, false, false)));
+        // 180 秒无输出超时：LLM 挂死时轮子不能永远占着对话（续播模式下 emitter 超时已不管这事）
+        Disposable disposable = conversationModel.streamReply(prompt, tools, assetTools)
+                .timeout(Duration.ofSeconds(180))
+                .subscribe(
+                        token -> {
+                            if (token == null || token.isEmpty()) {
+                                return;
+                            }
+                            // visible 保留原始内容，收尾时统一清洗；推到前端的先剥掉工具标记
+                            turn.visible.append(token);
+                            String safe = StreamTextCleaner.cleanChunk(token);
+                            if (!StringUtils.hasText(safe)) {
+                                return;
+                            }
+                            // 先进缓冲再推送：Redis 里的进度永远不落后于客户端收到的
+                            if (buffered) {
+                                buffer.append(conversation.getId(), turnId, safe);
+                            }
+                            if (!turn.clientGone.get() && !emitVisible(emitter, safe)) {
+                                turn.clientGone.set(true);
+                            }
+                        },
+                        error -> {
+                            if (turn.finished.get()) {
+                                return;
+                            }
+                            if (stopped(error)) {
+                                stopAction.run();
+                                return;
+                            }
+                            log.warn("Conversation stream failed", error);
+                            finishTurn(turn, true, false);
+                        },
+                        () -> finishTurn(turn, false, false));
+        turn.subscription.set(disposable);
+        // 订阅可能同步报错（模型不可用）：已终结的轮不再注册，否则会永久占住对话
+        if (buffered && !turn.finished.get()) {
+            registry.register(turnId, conversation.getId(), stopAction);
+        }
         return emitter;
     }
 
@@ -540,21 +695,16 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    private void finishStream(
-            SseEmitter emitter,
-            AtomicBoolean finished,
-            Conversation conversation,
-            TurnTools tools,
-            List<String> keywords,
-            StringBuilder visible,
-            boolean failed,
-            boolean stopped) {
-        if (!finished.compareAndSet(false, true)) {
+    private void finishTurn(ActiveTurn turn, boolean failed, boolean stopped) {
+        if (!turn.finished.compareAndSet(false, true)) {
             return;
         }
+        SseEmitter emitter = turn.emitter;
+        Conversation conversation = turn.conversation;
         try {
-            String text = StreamTextCleaner.clean(visible.toString().strip());
+            String text = StreamTextCleaner.clean(turn.visible.toString().strip());
             if (stopped && !StringUtils.hasText(text)) {
+                // 半个字都没生成：没有可落库的内容，直接终局
                 completeQuietly(emitter);
                 return;
             }
@@ -567,25 +717,35 @@ public class ConversationServiceImpl implements ConversationService {
                         ? text
                         : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
             } else {
-                tools.proposeRelated(keywords, alreadyLinked(conversation.getId()));
-                tools.apply(payload);
-                kind = tools.kind();
+                turn.tools.proposeRelated(turn.keywords, alreadyLinked(conversation.getId()));
+                turn.tools.apply(payload);
+                kind = turn.tools.kind();
                 if (!StringUtils.hasText(text)) {
                     text = "我还需要你再讲一句，才能接着问。";
                     kind = TurnSanitizer.INTERVIEW;
                 }
             }
-            boolean offered = tools.offeredOrganize() || OrganizeReady.spokenOffer(text);
+            boolean offered = turn.tools.offeredOrganize() || OrganizeReady.spokenOffer(text);
             if (!stopped) {
                 payload.setReady(OrganizeReady.allow(kind, !failed && offered, userTexts(conversation.getId())));
             }
             insertMessage(conversation.getId(), ASSISTANT, kind, text, payload);
             touch(conversation);
             offerTitle(conversation);
-            emitter.send(SseEmitter.event().name("done").data(writeJson(detail(conversation)), MediaType.APPLICATION_JSON));
+            if (!turn.clientGone.get()) {
+                emitter.send(SseEmitter.event().name("done").data(writeJson(detail(conversation)), MediaType.APPLICATION_JSON));
+            }
             emitter.complete();
         } catch (Exception exception) {
             completeQuietly(emitter);
+        } finally {
+            // 终态写进 Redis、注册表注销：续播连接看到终态后从数据库拿最终详情。
+            // 落库（含失败兜底文案）发生在 markDone 之前，续播端读到终态时消息必已入库
+            if (turn.buffered) {
+                buffer.markDone(conversation.getId(), turn.turnId,
+                        failed || stopped ? StreamTurnBuffer.FAILED : StreamTurnBuffer.DONE);
+            }
+            registry.unregister(turn.turnId, conversation.getId());
         }
     }
 

@@ -62,6 +62,15 @@ public interface ConversationService {
     /** 改用户消息后重发：改写该条文本，丢弃它之后的消息，重新生成回复 */
     SseEmitter editStream(Long id, Long messageId, String text);
 
+    /** 用户主动停止进行中的一轮生成：半截内容落库，轮次终结。没有进行中的轮时幂等成功。 */
+    void stopTurn(Long id);
+
+    /**
+     * 断线续播：凭 turnId（首个 start 事件下发）与已收 chunk 数 offset，从 Redis 缓冲
+     * 补发剩余增量，轮次结束后推 done（含数据库最终详情）。状态过期抛 404。
+     */
+    SseEmitter resumeTurn(Long id, String turnId, long offset);
+
     /**
      * 对话分支（fork）：从某条历史消息分叉出新对话。
      * 该消息及之前的所有消息复制进新对话（原对话不动），新对话为 active，可继续聊。

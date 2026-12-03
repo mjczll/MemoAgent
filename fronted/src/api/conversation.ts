@@ -173,8 +173,9 @@ export async function streamConversationMessage(
   text: string,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
+  onStart?: (turnId: string) => void,
 ): Promise<ConversationDetail> {
-  return streamPost(`/api/conversations/${id}/messages/stream`, { text }, onToken, signal);
+  return streamPost(`/api/conversations/${id}/messages/stream`, { text }, onToken, signal, onStart);
 }
 
 /**
@@ -226,8 +227,9 @@ export async function streamConversationTitle(
   id: number | string,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
+  onStart?: (turnId: string) => void,
 ): Promise<ConversationDetail> {
-  return streamPost(`/api/conversations/${id}/regenerate`, null, onToken, signal);
+  return streamPost(`/api/conversations/${id}/regenerate`, null, onToken, signal, onStart);
 }
 
 /** 改写某条用户消息并重发：该条之后的消息会被丢弃 */
@@ -237,13 +239,72 @@ export function editConversationMessage(
   text: string,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
+  onStart?: (turnId: string) => void,
 ): Promise<ConversationDetail> {
   return streamPost(
     `/api/conversations/${id}/messages/${messageId}/edit-stream`,
     { text },
     onToken,
     signal,
+    onStart,
   );
+}
+
+/**
+ * 断线续播：凭 turnId 与已收 chunk 数 offset，让后端从 Redis 缓冲补发剩余增量。
+ * 轮次已结束/状态过期（404）或连接失败时抛错，由调用方退回重拉数据库。
+ */
+export async function resumeConversationStream(
+  id: number | string,
+  turnId: string,
+  offset: number,
+  onToken: (chunk: string) => void,
+  signal?: AbortSignal,
+): Promise<ConversationDetail> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/conversations/${id}/turns/${turnId}/stream?offset=${offset}`, {
+      headers: { Accept: "text/event-stream" },
+      signal,
+    });
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new ApiError(0, "无法连接后端，请确认服务已启动");
+  }
+  if (!response.ok || !response.body) {
+    throw new ApiError(response.status, "该轮生成已结束或状态过期");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let doneDetail: ConversationDetail | null = null;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      const parsed = parseSse(part);
+      if (!parsed.data) continue;
+      if (parsed.event === "token") {
+        const payload = JSON.parse(parsed.data) as { text?: string };
+        if (payload.text) onToken(payload.text);
+      } else if (parsed.event === "done") {
+        doneDetail = JSON.parse(parsed.data) as ConversationDetail;
+      } else if (parsed.event === "error") {
+        const payload = JSON.parse(parsed.data) as { message?: string };
+        throw new ApiError(500, payload.message || "回复失败");
+      }
+    }
+  }
+  if (!doneDetail) throw new ApiError(500, "续播中断了，请刷新对话");
+  return doneDetail;
+}
+
+/** 用户主动停止当前一轮生成：后端 dispose 订阅并落库半截内容。发后不管，失败静默。 */
+export function stopConversationTurn(id: number | string): void {
+  void fetch(`/api/conversations/${id}/turns/stop`, { method: "POST" }).catch(() => undefined);
 }
 
 async function streamPost(
@@ -251,6 +312,7 @@ async function streamPost(
   body: unknown,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
+  onStart?: (turnId: string) => void,
 ): Promise<ConversationDetail> {
   let response: Response;
   try {
@@ -291,7 +353,11 @@ async function streamPost(
     for (const part of parts) {
       const parsed = parseSse(part);
       if (!parsed.data) continue;
-      if (parsed.event === "token") {
+      if (parsed.event === "start") {
+        // 首个事件：本轮生成的续播钥匙，断线后凭它和已收 chunk 数续播
+        const payload = JSON.parse(parsed.data) as { turnId?: string };
+        if (payload.turnId && onStart) onStart(payload.turnId);
+      } else if (parsed.event === "token") {
         const payload = JSON.parse(parsed.data) as { text?: string };
         if (payload.text) onToken(payload.text);
       } else if (parsed.event === "done") {

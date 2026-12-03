@@ -14,6 +14,8 @@ import {
   pinConversation,
   regenerateConversation,
   renameConversation,
+  resumeConversationStream,
+  stopConversationTurn,
   streamConversationMessage,
   streamConversationTitle,
   type CommitResult,
@@ -35,6 +37,8 @@ interface ConversationState {
   sending: boolean;
   /** 每个会话各自的流式控制器：在 A 里等回复的同时可以去首页开 B */
   controllers: Record<number, AbortController>;
+  /** 每个会话当前一轮的 turnId（首个 start 事件下发），停止与断线续播的钥匙 */
+  turnIds: Record<number, string>;
   /** 消息是否还有更早的一页没加载（游标分页） */
   hasMore: boolean;
   /** 是否正在向上翻页取更早的消息 */
@@ -47,6 +51,7 @@ export const useConversationStore = defineStore("conversation", {
     current: null,
     sending: false,
     controllers: {},
+    turnIds: {},
     hasMore: false,
     loadingOlder: false,
   }),
@@ -67,6 +72,21 @@ export const useConversationStore = defineStore("conversation", {
       this.hasMore = page.hasMore;
       this.loadingOlder = false;
       this.syncSending();
+    },
+
+    /**
+     * 流式意外中断后的静默恢复：后端在断流时已把已生成的半截回复落库
+     * （payload ready=false），重新拉取当前对话让界面回到数据库事实，
+     * 用户不必手动刷新。只在失败方就是当前展示的对话时才生效；
+     * 恢复失败则维持气泡现状，错误继续向上抛给 toast。
+     */
+    async recoverFromStreamFailure(id: number) {
+      if (this.current?.id !== id) return;
+      try {
+        await this.open(id);
+      } catch {
+        /* 恢复失败维持现状 */
+      }
     },
 
     /** 向上翻历史：游标 = 当前已加载里最早那条的 id。调用量由视图的滚动位置触发 */
@@ -137,6 +157,9 @@ export const useConversationStore = defineStore("conversation", {
     stop() {
       const id = this.current?.id;
       if (id != null) {
+        // 先通知后端停止（断连后生成会继续跑，纯 abort 不再终止生成），再断开连接
+        const turnId = this.turnIds[id];
+        if (turnId) stopConversationTurn(id);
         this.controllers[id]?.abort();
         return;
       }
@@ -188,20 +211,81 @@ export const useConversationStore = defineStore("conversation", {
         });
       }
       const live = this.current?.id === id ? this.current.messages[this.current.messages.length - 1] : null;
+      // 续播凭据：turnId 由首个 start 事件下发，offset = 已收到的 chunk 数
+      let turnId: string | null = null;
+      let received = 0;
       try {
-        const detail = await streamConversationMessage(id, text, (chunk) => {
-          if (live) live.text += chunk;
-        }, controller.signal);
+        const detail = await streamConversationMessage(
+          id,
+          text,
+          (chunk) => {
+            if (live) live.text += chunk;
+            received += 1;
+          },
+          controller.signal,
+          (tid) => {
+            turnId = tid;
+            this.turnIds[id] = tid;
+          },
+        );
         this.applyDetail(detail);
         await this.refresh();
         // 标题由后端在本轮结束后异步生成，生成完通过 SSE 推过来，不再轮询
         void this.watchTitle(id);
       } catch (error) {
-        if (!isAbortError(error)) throw error;
-        if (live && !live.text?.trim() && this.current) {
-          const index = this.current.messages.indexOf(live);
-          if (index >= 0) this.current.messages.splice(index, 1);
+        if (isAbortError(error)) {
+          // 主动停止：撤掉空的占位气泡，已收到的半截文本保留在气泡里
+          if (live && !live.text?.trim() && this.current) {
+            const index = this.current.messages.indexOf(live);
+            if (index >= 0) this.current.messages.splice(index, 1);
+          }
+          return;
         }
+        // 意外断流：优先 Redis 续播（生成还在后端跑），拿不到 turnId 或续播失败
+        // 才退回重拉数据库（半截内容已由后端在断流收尾时落库）
+        const recovered = turnId
+          ? await this.resumeTurnStream(id, turnId, received, live)
+          : null;
+        if (recovered) {
+          this.applyDetail(recovered);
+          await this.refresh();
+          void this.watchTitle(id);
+          return;
+        }
+        await this.recoverFromStreamFailure(id);
+        throw error;
+      } finally {
+        delete this.controllers[id];
+        delete this.turnIds[id];
+        this.syncSending();
+      }
+    },
+
+    /**
+     * 断线续播：凭 turnId 与已收 chunk 数，从后端 Redis 缓冲补发剩余增量，
+     * 继续写进同一个气泡。成功返回最终详情；turn 已结束/过期/连接失败返回 null。
+     */
+    async resumeTurnStream(
+      id: number,
+      turnId: string,
+      offset: number,
+      live: ConversationMessage | null,
+    ): Promise<ConversationDetail | null> {
+      const controller = new AbortController();
+      this.controllers[id] = controller;
+      this.syncSending();
+      try {
+        return await resumeConversationStream(
+          id,
+          turnId,
+          offset,
+          (chunk) => {
+            if (live) live.text += chunk;
+          },
+          controller.signal,
+        );
+      } catch {
+        return null;
       } finally {
         delete this.controllers[id];
         this.syncSending();
@@ -283,20 +367,44 @@ export const useConversationStore = defineStore("conversation", {
       this.syncSending();
       const live = this.current?.messages.find((item) => item.id === messageId) ?? null;
       if (live) live.text = "";
+      let turnId: string | null = null;
+      let received = 0;
       try {
         const detail = await regenerateConversation(
           id,
           (chunk) => {
             if (live) live.text += chunk;
+            received += 1;
           },
           controller.signal,
+          (tid) => {
+            turnId = tid;
+            this.turnIds[id] = tid;
+          },
         );
         this.applyDetail(detail);
         await this.refresh();
       } catch (error) {
-        if (!isAbortError(error)) throw error;
+        if (isAbortError(error)) {
+          if (live && !live.text?.trim() && this.current) {
+            const index = this.current.messages.indexOf(live);
+            if (index >= 0) this.current.messages.splice(index, 1);
+          }
+          return;
+        }
+        const recovered = turnId
+          ? await this.resumeTurnStream(id, turnId, received, live)
+          : null;
+        if (recovered) {
+          this.applyDetail(recovered);
+          await this.refresh();
+          return;
+        }
+        await this.recoverFromStreamFailure(id);
+        throw error;
       } finally {
         delete this.controllers[id];
+        delete this.turnIds[id];
         this.syncSending();
       }
     },
@@ -309,6 +417,8 @@ export const useConversationStore = defineStore("conversation", {
       this.syncSending();
       const now = new Date().toISOString();
       let live: ConversationMessage | null = null;
+      let turnId: string | null = null;
+      let received = 0;
       if (this.current?.id === id) {
         const index = this.current.messages.findIndex((item) => item.id === messageId);
         if (index >= 0) {
@@ -331,15 +441,37 @@ export const useConversationStore = defineStore("conversation", {
           text,
           (chunk) => {
             if (live) live.text += chunk;
+            received += 1;
           },
           controller.signal,
+          (tid) => {
+            turnId = tid;
+            this.turnIds[id] = tid;
+          },
         );
         this.applyDetail(detail);
         await this.refresh();
       } catch (error) {
-        if (!isAbortError(error)) throw error;
+        if (isAbortError(error)) {
+          if (live && !live.text?.trim() && this.current) {
+            const index = this.current.messages.indexOf(live);
+            if (index >= 0) this.current.messages.splice(index, 1);
+          }
+          return;
+        }
+        const recovered = turnId
+          ? await this.resumeTurnStream(id, turnId, received, live)
+          : null;
+        if (recovered) {
+          this.applyDetail(recovered);
+          await this.refresh();
+          return;
+        }
+        await this.recoverFromStreamFailure(id);
+        throw error;
       } finally {
         delete this.controllers[id];
+        delete this.turnIds[id];
         this.syncSending();
       }
     },
