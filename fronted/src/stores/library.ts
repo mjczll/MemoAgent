@@ -24,7 +24,13 @@ import {
 import { errorMessage } from "@/api/http";
 import type { Diary, DiaryDraft, Experience, Knowledge } from "@/types";
 import { todayISO, truncate } from "@/lib/format";
-import type { LibraryData } from "@/lib/search";
+
+/** 前端内存里的三库快照，供图谱统计与筛选联动等本地计算使用 */
+export interface LibraryData {
+  diaries: Diary[];
+  experiences: Experience[];
+  knowledge: Knowledge[];
+}
 
 interface LibraryState {
   diaries: Diary[];

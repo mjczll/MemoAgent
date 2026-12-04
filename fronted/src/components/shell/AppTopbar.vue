@@ -57,8 +57,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useInterviewStore } from "@/stores/interview";
-import { useAgentStore } from "@/stores/agent";
 import { useConversationStore } from "@/stores/conversation";
 import { useUiStore } from "@/stores/ui";
 import TodoBell from "@/components/shell/TodoBell.vue";
@@ -76,8 +74,6 @@ const emit = defineEmits<{ (e: "toggle-rail"): void }>();
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
-const interview = useInterviewStore();
-const agent = useAgentStore();
 const conversations = useConversationStore();
 const keyword = ref("");
 
@@ -149,23 +145,7 @@ async function commitTop() {
   }
 }
 
-const liveTitle = computed(() => {
-  if (!props.titleEditable) return props.title ?? "";
-  if (route.name === "interview") {
-    return interview.opening ? truncate(interview.opening, 18) : "采访现场";
-  }
-  if (route.name === "agent") {
-    return agent.lastQuestion ? truncate(agent.lastQuestion, 18) : "Agent 问答";
-  }
-  return props.title ?? "";
-});
-
-const title = computed(() => props.title ?? liveTitle.value);
-
-function truncate(text: string, max: number): string {
-  if (!text) return "";
-  return text.length > max ? text.slice(0, max - 1) + "…" : text;
-}
+const title = computed(() => props.title ?? "");
 
 function startEdit() {
   draft.value = title.value;
@@ -183,11 +163,6 @@ function commit() {
   if (!text) {
     cancel();
     return;
-  }
-  if (route.name === "interview") interview.reset(text);
-  else if (route.name === "agent") {
-    agent.renameActive(text);
-    agent.ask(text);
   }
   editing.value = false;
   ui.toast("已重命名当前会话");
