@@ -757,6 +757,57 @@ select {
   font-size: 12px;
 }
 
+/* ---------- 文字链按钮：安静的次要操作（全站通用基类） ----------
+   透明底 + mute 小字，hover 沿亮度阶梯显形；与 .btn 相比不占视觉位，
+   适用于「查看原始对话 / 全选 / 清空」这类低权重动作。 */
+.link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color 0.14s, background 0.14s;
+}
+
+.link-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.link-btn:focus-visible {
+  outline: 1px solid var(--line-1);
+}
+
+.link-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.link-btn.sm {
+  padding: 2px 6px;
+  font-size: 11.5px;
+}
+
+.link-btn.danger {
+  color: color-mix(in srgb, var(--danger) 78%, transparent);
+}
+
+.link-btn.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--hover);
+}
+
+/* ---------- 弹性占位：把同排的后续内容推到容器最右 ----------
+   全站通用（页头 / panel-head / 工具栏 / 操作条都在用）；
+   在非 flex 父级里无副作用。 */
+.spacer {
+  flex: 1 1 auto;
+}
+
 .btn.lg {
   padding: 9px 18px;
   font-size: 14px;
@@ -1464,7 +1515,9 @@ select {
 .field-bg {
   position: fixed;
   inset: 0;
-  z-index: 8;
+  /* 低于内容层（.main-inner z-index:2）：粒子沉到纸面之下，
+     只在留白区可见，不再压在正文/面板/输入框上（内容优先） */
+  z-index: 1;
   pointer-events: none;
   overflow: hidden;
   /* 让雪花分布更均匀 */
@@ -1489,6 +1542,14 @@ select {
   animation-timing-function: linear;
   animation-iteration-count: infinite;
   will-change: transform, opacity;
+}
+
+/* 减少动态效果的系统设置：粒子静止且几乎隐去，氛围保留、阅读优先 */
+@media (prefers-reduced-motion: reduce) {
+  .snowflake {
+    animation: none;
+    opacity: 0.12;
+  }
 }
 
 /* 偶尔有一颗略大的 "亮片"，质感层次 */

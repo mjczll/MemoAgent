@@ -27,4 +27,13 @@ public class DiaryUpdateRequest {
     private String origin;
 
     private List<String> tags;
+
+    /**
+     * 全量替换语义：列表内容即这篇日记最终的经验关联集合（传 null 表示不改动，传空数组表示清空）。
+     * id 必须属于当前用户，越权的 id 会被静默过滤。
+     */
+    private List<Long> experienceIds;
+
+    /** 全量替换语义，同 experienceIds。 */
+    private List<Long> knowledgeIds;
 }

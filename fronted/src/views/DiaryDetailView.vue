@@ -160,10 +160,9 @@
           </div>
         </div>
 
-        <div class="panel ai-block">
+        <div v-if="wikiLinks.length" class="panel ai-block">
           <div class="panel-head"><b>双链</b></div>
           <div class="panel-body stack" style="gap: 8px">
-            <p v-if="!wikiLinks.length" class="small faint">正文里还没有 [[双链]]。</p>
             <button
               v-for="link in wikiLinks"
               :key="link"

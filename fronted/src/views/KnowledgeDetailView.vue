@@ -5,6 +5,7 @@
     <div class="detail-head">
       <div class="row between wrap">
         <div style="min-width: 260px">
+          <span class="head-eyebrow">知识 · 沉淀卡片</span>
           <h1 class="h1" style="margin-bottom: 8px">{{ item.title }}</h1>
           <div class="row wrap small faint">
             <span>{{ item.domain }}</span>
@@ -39,7 +40,7 @@
         </div>
 
         <div class="panel">
-          <div class="panel-head"><b>正文</b><span class="spacer" /><span class="small faint">支持 Markdown 与 [[双链]]</span></div>
+          <div class="panel-head"><b>正文</b></div>
           <div class="panel-body">
             <MarkdownView :text="item.content" />
           </div>
@@ -329,3 +330,20 @@ function searchTag(tag: string) {
   router.push({ name: "search", query: { q: tag } });
 }
 </script>
+
+<style scoped>
+/* 页头 eyebrow：与草稿页同一套标题层级（内容标题为主，类型标识降级为小字） */
+.head-eyebrow {
+  display: block;
+  color: var(--mute);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  margin-bottom: 4px;
+}
+
+/* 实体纸面：panel 不透明遮住背景粒子，圆角对齐草稿页右列 */
+.split .panel {
+  background: var(--surface);
+  border-radius: 10px;
+}
+</style>

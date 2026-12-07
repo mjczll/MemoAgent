@@ -15,6 +15,7 @@ import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
 import com.memoagent.entity.Experience;
+import com.memoagent.entity.Knowledge;
 import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
 import com.memoagent.mapper.DiaryExperienceMapper;
@@ -22,6 +23,7 @@ import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
 import com.memoagent.mapper.DiaryTagMapper;
 import com.memoagent.mapper.ExperienceMapper;
+import com.memoagent.mapper.KnowledgeMapper;
 import com.memoagent.mapper.TagMapper;
 import com.memoagent.service.DiaryService;
 import com.memoagent.vo.DiaryDetailVO;
@@ -60,6 +62,7 @@ public class DiaryServiceImpl implements DiaryService {
     private final DiaryExperienceMapper diaryExperienceMapper;
     private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final ExperienceMapper experienceMapper;
+    private final KnowledgeMapper knowledgeMapper;
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -79,6 +82,8 @@ public class DiaryServiceImpl implements DiaryService {
         diaryMapper.insert(diary);
 
         List<String> tags = replaceTags(diary.getId(), request.getTags());
+        replaceExperiences(diary.getId(), request.getExperienceIds());
+        replaceKnowledge(diary.getId(), request.getKnowledgeIds());
         eventPublisher.publishEvent(AssetVectorEvent.upsert(VectorSourceTypes.DIARY, diary.getId()));
         // 手写日记没有经验卡，交给后台异步提取候选；采访生成的日记在整理阶段已经产出经验
         if (DiaryOrigins.MANUAL.equals(diary.getOrigin())) {
@@ -178,6 +183,12 @@ public class DiaryServiceImpl implements DiaryService {
         diaryMapper.updateById(diary);
 
         List<String> tags = replaceTags(id, request.getTags());
+        if (request.getExperienceIds() != null) {
+            replaceExperiences(id, request.getExperienceIds());
+        }
+        if (request.getKnowledgeIds() != null) {
+            replaceKnowledge(id, request.getKnowledgeIds());
+        }
         eventPublisher.publishEvent(AssetVectorEvent.upsert(VectorSourceTypes.DIARY, id));
         return toDetail(diary, tags);
     }
@@ -251,6 +262,63 @@ public class DiaryServiceImpl implements DiaryService {
         tag.setCreatedAt(LocalDateTime.now());
         tagMapper.insert(tag);
         return tag;
+    }
+
+    /**
+     * 全量替换日记—经验关联。id 只接受当前用户自己的经验，越权/不存在的 id 静默过滤，
+     * 与草稿提交链路的行为保持一致：提交列表即最终关联集合。
+     */
+    private List<Long> replaceExperiences(Long diaryId, List<Long> rawIds) {
+        List<Long> ids = ownedExperienceIds(rawIds);
+        diaryExperienceMapper.delete(Wrappers.<DiaryExperience>lambdaQuery().eq(DiaryExperience::getDiaryId, diaryId));
+        for (Long experienceId : ids) {
+            DiaryExperience relation = new DiaryExperience();
+            relation.setDiaryId(diaryId);
+            relation.setExperienceId(experienceId);
+            diaryExperienceMapper.insert(relation);
+        }
+        return ids;
+    }
+
+    /** 全量替换日记—知识关联，语义同 {@link #replaceExperiences}。 */
+    private List<Long> replaceKnowledge(Long diaryId, List<Long> rawIds) {
+        List<Long> ids = ownedKnowledgeIds(rawIds);
+        diaryKnowledgeMapper.delete(Wrappers.<DiaryKnowledge>lambdaQuery().eq(DiaryKnowledge::getDiaryId, diaryId));
+        for (Long knowledgeId : ids) {
+            DiaryKnowledge relation = new DiaryKnowledge();
+            relation.setDiaryId(diaryId);
+            relation.setKnowledgeId(knowledgeId);
+            diaryKnowledgeMapper.insert(relation);
+        }
+        return ids;
+    }
+
+    private List<Long> ownedExperienceIds(List<Long> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> distinct = rawIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return List.of();
+        }
+        return experienceMapper.selectList(Wrappers.<Experience>lambdaQuery()
+                        .eq(Experience::getUserId, CurrentUser.id())
+                        .in(Experience::getId, distinct))
+                .stream().map(Experience::getId).toList();
+    }
+
+    private List<Long> ownedKnowledgeIds(List<Long> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> distinct = rawIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return List.of();
+        }
+        return knowledgeMapper.selectList(Wrappers.<Knowledge>lambdaQuery()
+                        .eq(Knowledge::getUserId, CurrentUser.id())
+                        .in(Knowledge::getId, distinct))
+                .stream().map(Knowledge::getId).toList();
     }
 
     /**

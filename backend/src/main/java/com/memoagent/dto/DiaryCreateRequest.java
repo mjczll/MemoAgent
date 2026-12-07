@@ -27,4 +27,10 @@ public class DiaryCreateRequest {
     private String origin;
 
     private List<String> tags;
+
+    /** 要挂到这篇日记上的已有经验 id（必须属于当前用户）；create 时为初始关联。 */
+    private List<Long> experienceIds;
+
+    /** 要挂到这篇日记上的已有知识 id（必须属于当前用户）；create 时为初始关联。 */
+    private List<Long> knowledgeIds;
 }

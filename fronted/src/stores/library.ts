@@ -348,7 +348,16 @@ export const useLibraryStore = defineStore("library", {
       };
     },
 
-    async updateDiary(id: string, patch: Partial<Diary> & { title: string; content: string }) {
+    /** patch 关联字段用 number[]（提交给后端的形态），与 Diary 上的 string[] 展示形态区分 */
+    async updateDiary(
+      id: string,
+      patch: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds"> & {
+        title: string;
+        content: string;
+        experienceIds?: number[];
+        knowledgeIds?: number[];
+      },
+    ) {
       const current = this.diaryById(id);
       const diary = await updateDiaryApi(id, {
         title: patch.title,
@@ -357,6 +366,9 @@ export const useLibraryStore = defineStore("library", {
         date: patch.date ?? current?.date ?? todayISO(),
         origin: patch.origin ?? current?.origin,
         tags: patch.tags ?? current?.tags,
+        // 全量替换语义：调用方不带时回落到既有关联，避免误删
+        experienceIds: patch.experienceIds ?? current?.experienceIds?.map(Number),
+        knowledgeIds: patch.knowledgeIds ?? current?.knowledgeIds?.map(Number),
       });
       this.diaries = upsertById(this.diaries, diary);
       // 标题/正文变了，按关键词缓存的查询结果里的旧文本已过期
@@ -399,7 +411,14 @@ export const useLibraryStore = defineStore("library", {
       return experience;
     },
 
-    async createDiary(input: Partial<Diary> & { title: string; content: string }): Promise<string> {
+    async createDiary(
+      input: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds"> & {
+        title: string;
+        content: string;
+        experienceIds?: number[];
+        knowledgeIds?: number[];
+      },
+    ): Promise<string> {
       const diary = await createDiaryApi({
         title: input.title,
         content: input.content,
@@ -407,6 +426,8 @@ export const useLibraryStore = defineStore("library", {
         date: input.date ?? todayISO(),
         origin: input.origin ?? "manual",
         tags: input.tags ?? [],
+        experienceIds: input.experienceIds,
+        knowledgeIds: input.knowledgeIds,
       });
       this.diaries = upsertById(this.diaries, diary);
       // 新日记不在任何已缓存的查询结果里，清掉让下次进页直接画到新数据

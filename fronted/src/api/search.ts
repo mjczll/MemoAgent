@@ -7,6 +7,8 @@ export interface SearchHit {
   id: number;
   title: string;
   excerpt: string;
+  /** 一句话概括（后端回填），相关记录预览优先用 */
+  summary?: string;
   score: number;
 }
 
@@ -16,15 +18,20 @@ export interface SearchResult {
   notice: string | null;
 }
 
-/** 阶段 6：搜索页改走后端语义检索，不再用本地 mock 关键词匹配。 */
+/**
+ * 阶段 6：搜索页改走后端语义检索，不再用本地 mock 关键词匹配。
+ * minScore 供召回类调用方放松阈值（搜索页默认 0.5，召回宁可多给由人筛选）。
+ */
 export function semanticSearch(
   q: string,
   kinds?: HitKind[],
   topK?: number,
+  minScore?: number,
 ): Promise<SearchResult> {
   const params = new URLSearchParams({ q });
   if (kinds?.length) params.set("kinds", kinds.join(","));
   if (topK) params.set("topK", String(topK));
+  if (minScore != null) params.set("minScore", String(minScore));
   return request<SearchResult>(`/api/search?${params.toString()}`);
 }
 

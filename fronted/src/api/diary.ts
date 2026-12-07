@@ -30,6 +30,10 @@ export interface DiaryPayload {
   date: string;
   origin?: Diary["origin"];
   tags?: string[];
+  /** 挂到这篇日记上的已有经验（全量替换语义；更新时不传表示不改动） */
+  experienceIds?: number[];
+  /** 挂到这篇日记上的已有知识（全量替换语义；更新时不传表示不改动） */
+  knowledgeIds?: number[];
 }
 
 interface DiaryDto {
