@@ -177,10 +177,13 @@ export const useConversationStore = defineStore("conversation", {
     async send(text: string) {
       const content = text.trim();
       if (!content || this.sending) return;
-      if (!this.current || this.current.status === "committed") {
-        const id = await this.openFromHome(content);
-        await this.deliver(id, content);
-        return;
+      // 双对话 bug 根治：发送永不静默新建对话。
+      // 首页首条消息由视图层 submitHome / onMounted 的 opening 流程走 openFromHome
+      // （创建后立即导航，URL 与消息载体始终一致）；这里只在已打开的对话内就地发送。
+      // 已提交（committed）的对话后端 requireOpen 也会拒绝，视图层提前拦截提示。
+      if (!this.current) return;
+      if (this.current.status === "committed") {
+        throw new Error("这次对话已经保存，继续记录请开新对话");
       }
       await this.streamInto(this.current.id, content, true);
     },

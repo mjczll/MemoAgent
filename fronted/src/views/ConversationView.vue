@@ -123,19 +123,24 @@
             <path d="M4.4 8.4 8 12l3.6-3.6" />
           </svg>
         </button>
+        <div v-if="isCommitted" class="row" style="justify-content: center; gap: 10px; padding: 8px 0">
+          <span class="small faint">这条对话已整理提交，继续记录请开新对话</span>
+          <button type="button" class="btn sm primary" @click="router.push('/')">开始新对话</button>
+        </div>
         <div class="dock-composer">
           <textarea
             ref="composerRef"
             v-model="input"
             rows="1"
             placeholder="给 MemoAgent 发送消息"
+            :disabled="isCommitted"
             @keydown.enter.exact.prevent="submitThread"
             @input="autosize"
           />
           <button
             class="dock-send"
             type="button"
-            :disabled="!store.sending && !input.trim()"
+            :disabled="isCommitted || (!store.sending && !input.trim())"
             :aria-label="store.sending ? '停止' : '发送'"
             @click="store.sending ? store.stop() : submitThread()"
           >
@@ -318,6 +323,9 @@ const canDraft = computed(() => {
   const latest = [...current.messages].reverse().find((item) => item.role === "assistant");
   return Boolean(latest?.payload?.ready);
 });
+
+/** 已整理提交的对话进入只读态：不再接收消息，杜绝「打字却开出新对话」的双对话 bug */
+const isCommitted = computed(() => store.current?.status === "committed");
 
 /** 按内容高度调整输入框，到 CSS 的 max-height 就停住，超出部分改为内部滚动 */
 function applySize(el: HTMLTextAreaElement) {
@@ -521,6 +529,11 @@ async function submitHome() {
 async function submitThread() {
   const text = input.value.trim();
   if (!text || store.sending) return;
+  // 已提交对话就地拦截：不清输入框，由用户决定是否开新对话（后端同样会拒绝）
+  if (isCommitted.value) {
+    ui.toast("这次对话已经保存，继续记录请开新对话", "error");
+    return;
+  }
   await resetComposer();
   try {
     await store.send(text);
