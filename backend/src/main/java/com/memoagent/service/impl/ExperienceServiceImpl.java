@@ -112,11 +112,18 @@ public class ExperienceServiceImpl implements ExperienceService {
         }
         if (StringUtils.hasText(query.getKeyword())) {
             String keyword = query.getKeyword().trim();
-            wrapper.and(item -> item.like(Experience::getTitle, keyword)
-                    .or().like(Experience::getProblem, keyword)
-                    .or().like(Experience::getCause, keyword)
-                    .or().like(Experience::getSolution, keyword)
-                    .or().like(Experience::getLesson, keyword));
+            List<Long> tagMatched = experienceIdsByTagNameLike(keyword);
+            wrapper.and(item -> {
+                item.like(Experience::getTitle, keyword)
+                        .or().like(Experience::getProblem, keyword)
+                        .or().like(Experience::getCause, keyword)
+                        .or().like(Experience::getSolution, keyword)
+                        .or().like(Experience::getLesson, keyword);
+                // 标签不在主表字段里，LIKE 覆盖不到；标签名含关键词的经验按 id 并入
+                if (!tagMatched.isEmpty()) {
+                    item.or(w -> w.in(Experience::getId, tagMatched));
+                }
+            });
         }
         wrapper.orderByDesc(Experience::getCreatedAt).orderByDesc(Experience::getId);
 
@@ -362,6 +369,17 @@ public class ExperienceServiceImpl implements ExperienceService {
         tag.setCreatedAt(LocalDateTime.now());
         tagMapper.insert(tag);
         return tag;
+    }
+
+    /** 标签名包含关键词的经验 id（标签存关联表，主表 LIKE 覆盖不到，关键词检索单独接入）。 */
+    private List<Long> experienceIdsByTagNameLike(String keyword) {
+        List<Tag> tags = tagMapper.selectList(Wrappers.<Tag>lambdaQuery().like(Tag::getName, keyword));
+        if (tags.isEmpty()) {
+            return List.of();
+        }
+        return experienceTagMapper.selectList(Wrappers.<ExperienceTag>lambdaQuery()
+                        .in(ExperienceTag::getTagId, tags.stream().map(Tag::getId).toList()))
+                .stream().map(ExperienceTag::getExperienceId).distinct().toList();
     }
 
     private Map<Long, List<String>> loadTagNames(List<Long> experienceIds) {

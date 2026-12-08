@@ -72,7 +72,7 @@ public final class GenerationSanitizer {
         }
         ExperienceCandidate experience = new ExperienceCandidate();
         String title = field(source.getTitle());
-        experience.setTitle(cut(title.isBlank() ? diaryTitle + " —— 经验提炼" : title, 200));
+        experience.setTitle(cut(title.isBlank() ? diaryTitle : title, 200));
         experience.setProblem(problem);
         experience.setCause(cause);
         experience.setSolution(solution);

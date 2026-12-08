@@ -92,10 +92,17 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         }
         if (StringUtils.hasText(query.getKeyword())) {
             String keyword = query.getKeyword().trim();
-            wrapper.and(item -> item.like(Knowledge::getTitle, keyword)
-                    .or().like(Knowledge::getSummary, keyword)
-                    .or().like(Knowledge::getContent, keyword)
-                    .or().like(Knowledge::getCategory, keyword));
+            List<Long> tagMatched = knowledgeIdsByTagNameLike(keyword);
+            wrapper.and(item -> {
+                item.like(Knowledge::getTitle, keyword)
+                        .or().like(Knowledge::getSummary, keyword)
+                        .or().like(Knowledge::getContent, keyword)
+                        .or().like(Knowledge::getCategory, keyword);
+                // 标签不在主表字段里，LIKE 覆盖不到；标签名含关键词的知识按 id 并入
+                if (!tagMatched.isEmpty()) {
+                    item.or(w -> w.in(Knowledge::getId, tagMatched));
+                }
+            });
         }
         wrapper.orderByDesc(Knowledge::getUpdatedAt).orderByDesc(Knowledge::getId);
 
@@ -268,6 +275,17 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         tag.setCreatedAt(LocalDateTime.now());
         tagMapper.insert(tag);
         return tag;
+    }
+
+    /** 标签名包含关键词的知识 id（标签存关联表，主表 LIKE 覆盖不到，关键词检索单独接入）。 */
+    private List<Long> knowledgeIdsByTagNameLike(String keyword) {
+        List<Tag> tags = tagMapper.selectList(Wrappers.<Tag>lambdaQuery().like(Tag::getName, keyword));
+        if (tags.isEmpty()) {
+            return List.of();
+        }
+        return knowledgeTagMapper.selectList(Wrappers.<KnowledgeTag>lambdaQuery()
+                        .in(KnowledgeTag::getTagId, tags.stream().map(Tag::getId).toList()))
+                .stream().map(KnowledgeTag::getKnowledgeId).distinct().toList();
     }
 
     private Map<Long, List<String>> loadTagNames(List<Long> knowledgeIds) {

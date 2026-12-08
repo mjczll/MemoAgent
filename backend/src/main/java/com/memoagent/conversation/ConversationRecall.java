@@ -5,12 +5,20 @@ import com.memoagent.common.CurrentUser;
 import com.memoagent.common.Texts;
 import com.memoagent.entity.Diary;
 import com.memoagent.entity.DiaryDiary;
+import com.memoagent.entity.DiaryTag;
 import com.memoagent.entity.Experience;
+import com.memoagent.entity.ExperienceTag;
 import com.memoagent.entity.Knowledge;
+import com.memoagent.entity.KnowledgeTag;
+import com.memoagent.entity.Tag;
 import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryMapper;
+import com.memoagent.mapper.DiaryTagMapper;
 import com.memoagent.mapper.ExperienceMapper;
+import com.memoagent.mapper.ExperienceTagMapper;
 import com.memoagent.mapper.KnowledgeMapper;
+import com.memoagent.mapper.KnowledgeTagMapper;
+import com.memoagent.mapper.TagMapper;
 import com.memoagent.service.SemanticSearchService;
 import com.memoagent.vo.SearchHitVO;
 import com.memoagent.vo.SearchResultVO;
@@ -59,6 +67,10 @@ public class ConversationRecall {
     private final DiaryDiaryMapper diaryDiaryMapper;
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
+    private final TagMapper tagMapper;
+    private final DiaryTagMapper diaryTagMapper;
+    private final ExperienceTagMapper experienceTagMapper;
+    private final KnowledgeTagMapper knowledgeTagMapper;
     private final SemanticSearchService semanticSearchService;
 
     private static final List<String> STOP_WORDS = stopWords();
@@ -192,9 +204,9 @@ public class ConversationRecall {
             return List.of();
         }
         List<RecallHit> hits = new ArrayList<>();
-        hits.addAll(top(searchDiaries(keywords), keywords));
-        hits.addAll(top(searchExperiences(keywords), keywords));
-        hits.addAll(top(searchKnowledge(keywords), keywords));
+        hits.addAll(searchDiaries(keywords));
+        hits.addAll(searchExperiences(keywords));
+        hits.addAll(searchKnowledge(keywords));
         return hits;
     }
 
@@ -229,40 +241,59 @@ public class ConversationRecall {
     }
 
     private List<RecallHit> searchDiaries(List<String> keywords) {
+        Set<Long> tagMatched = diaryIdsByTagNames(keywords);
         List<RecallHit> hits = new ArrayList<>();
         for (Diary diary : diaryMapper.selectPage(new Page<>(1, 12), Wrappers.<Diary>lambdaQuery()
                 .eq(Diary::getUserId, CurrentUser.id())
-                .and(item -> match(item, keywords, Diary::getTitle, Diary::getSummary, Diary::getContent))
+                .and(item -> {
+                    match(item, keywords, Diary::getTitle, Diary::getSummary, Diary::getContent);
+                    // 标签不在主表字段里；标签名命中关键词的日记按 id 并入同一轮候选
+                    if (!tagMatched.isEmpty()) {
+                        item.or(w -> w.in(Diary::getId, tagMatched));
+                    }
+                })
                 .orderByDesc(Diary::getDiaryDate)).getRecords()) {
             String brief = Texts.truncate(diary.getSummary(), 80);
             hits.add(new RecallHit("diary", diary.getId(), diary.getTitle(), brief, brief, null));
         }
-        return hits;
+        return top(hits, keywords, tagMatched);
     }
 
     private List<RecallHit> searchExperiences(List<String> keywords) {
+        Set<Long> tagMatched = experienceIdsByTagNames(keywords);
         List<RecallHit> hits = new ArrayList<>();
         for (Experience experience : experienceMapper.selectPage(new Page<>(1, 12), Wrappers.<Experience>lambdaQuery()
                 .eq(Experience::getUserId, CurrentUser.id())
-                .and(item -> match(item, keywords, Experience::getTitle, Experience::getProblem, Experience::getLesson))
+                .and(item -> {
+                    match(item, keywords, Experience::getTitle, Experience::getProblem, Experience::getLesson);
+                    if (!tagMatched.isEmpty()) {
+                        item.or(w -> w.in(Experience::getId, tagMatched));
+                    }
+                })
                 .orderByDesc(Experience::getCreatedAt)).getRecords()) {
             hits.add(new RecallHit("experience", experience.getId(), experience.getTitle(),
                     Texts.truncate(experience.getProblem(), 80),
                     Texts.truncate(experience.getLesson(), 80), null));
         }
-        return hits;
+        return top(hits, keywords, tagMatched);
     }
 
     private List<RecallHit> searchKnowledge(List<String> keywords) {
+        Set<Long> tagMatched = knowledgeIdsByTagNames(keywords);
         List<RecallHit> hits = new ArrayList<>();
         for (Knowledge knowledge : knowledgeMapper.selectPage(new Page<>(1, 12), Wrappers.<Knowledge>lambdaQuery()
                 .eq(Knowledge::getUserId, CurrentUser.id())
-                .and(item -> match(item, keywords, Knowledge::getTitle, Knowledge::getSummary, Knowledge::getContent))
+                .and(item -> {
+                    match(item, keywords, Knowledge::getTitle, Knowledge::getSummary, Knowledge::getContent);
+                    if (!tagMatched.isEmpty()) {
+                        item.or(w -> w.in(Knowledge::getId, tagMatched));
+                    }
+                })
                 .orderByDesc(Knowledge::getUpdatedAt)).getRecords()) {
             String brief = Texts.truncate(knowledge.getSummary(), 80);
             hits.add(new RecallHit("knowledge", knowledge.getId(), knowledge.getTitle(), brief, brief, null));
         }
-        return hits;
+        return top(hits, keywords, tagMatched);
     }
 
     private static <T> void match(
@@ -280,20 +311,76 @@ public class ConversationRecall {
         }
     }
 
-    private static List<RecallHit> top(List<RecallHit> hits, List<String> keywords) {
+    /** 标签命中 id 查询上限：召回关键词都很短，泛词可能命中大量标签，IN 列表要封顶。 */
+    private static final int TAG_MATCH_LIMIT = 100;
+
+    /** 任一关键词 LIKE 命中标签名即算（OR 语义，与正文 match 一致）。 */
+    private List<Long> tagIdsByKeywords(List<String> keywords) {
+        List<Tag> tags = tagMapper.selectList(Wrappers.<Tag>lambdaQuery()
+                .and(item -> matchLike(item, Tag::getName, keywords)));
+        return tags.stream().map(Tag::getId).toList();
+    }
+
+    private static <T> void matchLike(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<T> wrapper,
+            com.baomidou.mybatisplus.core.toolkit.support.SFunction<T, ?> column,
+            List<String> keywords) {
+        for (int index = 0; index < keywords.size(); index += 1) {
+            if (index > 0) {
+                wrapper.or();
+            }
+            wrapper.like(column, keywords.get(index));
+        }
+    }
+
+    private Set<Long> diaryIdsByTagNames(List<String> keywords) {
+        List<Long> tagIds = tagIdsByKeywords(keywords);
+        if (tagIds.isEmpty()) {
+            return Set.of();
+        }
+        return diaryTagMapper.selectList(Wrappers.<DiaryTag>lambdaQuery().in(DiaryTag::getTagId, tagIds))
+                .stream().map(DiaryTag::getDiaryId).distinct().limit(TAG_MATCH_LIMIT)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private Set<Long> experienceIdsByTagNames(List<String> keywords) {
+        List<Long> tagIds = tagIdsByKeywords(keywords);
+        if (tagIds.isEmpty()) {
+            return Set.of();
+        }
+        return experienceTagMapper.selectList(Wrappers.<ExperienceTag>lambdaQuery().in(ExperienceTag::getTagId, tagIds))
+                .stream().map(ExperienceTag::getExperienceId).distinct().limit(TAG_MATCH_LIMIT)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private Set<Long> knowledgeIdsByTagNames(List<String> keywords) {
+        List<Long> tagIds = tagIdsByKeywords(keywords);
+        if (tagIds.isEmpty()) {
+            return Set.of();
+        }
+        return knowledgeTagMapper.selectList(Wrappers.<KnowledgeTag>lambdaQuery().in(KnowledgeTag::getTagId, tagIds))
+                .stream().map(KnowledgeTag::getKnowledgeId).distinct().limit(TAG_MATCH_LIMIT)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private static List<RecallHit> top(List<RecallHit> hits, List<String> keywords, Set<Long> tagMatched) {
         return hits.stream()
-                .sorted(Comparator.comparingInt((RecallHit hit) -> score(hit, keywords)).reversed())
+                .sorted(Comparator.comparingInt((RecallHit hit) -> score(hit, keywords, tagMatched)).reversed())
                 .limit(4)
                 .toList();
     }
 
-    private static int score(RecallHit hit, List<String> keywords) {
+    private static int score(RecallHit hit, List<String> keywords, Set<Long> tagMatched) {
         String haystack = (hit.title() == null ? "" : hit.title()) + (hit.excerpt() == null ? "" : hit.excerpt());
         int score = 0;
         for (String keyword : keywords) {
             if (haystack.contains(keyword)) {
                 score += keyword.length();
             }
+        }
+        // 标签命中是强信号：正文不含关键词时也给固定加权，避免纯标签命中被 top(4) 挤掉
+        if (tagMatched.contains(hit.id())) {
+            score += 2;
         }
         return score;
     }

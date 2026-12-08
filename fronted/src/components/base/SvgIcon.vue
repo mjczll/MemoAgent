@@ -18,7 +18,8 @@ type IconName =
   | "drafts"
   | "rail-toggle"
   | "rail-collapse"
-  | "rail-expand";
+  | "rail-expand"
+  | "pin";
 
 const props = withDefaults(
   defineProps<{ name: IconName; size?: number | string }>(),
@@ -130,6 +131,12 @@ const px = computed(() =>
     <!-- rail-expand：chevron-right（折叠态下展开） -->
     <g v-else-if="name === 'rail-expand'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
       <path d="m7 4 4 4-4 4" />
+    </g>
+
+    <!-- pin：图钉（会话置顶，实心填充） -->
+    <g v-else-if="name === 'pin'" fill="currentColor" stroke="none">
+      <path d="M5.8 2h4.4l-.35 4.2 1.85 2.4c.35.45.03 1.1-.55 1.1H4.85c-.58 0-.9-.65-.55-1.1l1.85-2.4L5.8 2Z" />
+      <path d="M8 9.2v4.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
     </g>
   </svg>
 </template>

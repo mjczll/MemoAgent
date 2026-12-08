@@ -430,7 +430,8 @@ async function saveExperiences() {
 }
 
 function searchTag(tag: string) {
-  router.push({ name: "search", query: { q: tag } });
+  // 点标签 → 去日记列表按该标签筛选（列表页以 URL ?tags= 为筛选事实源）
+  router.push({ name: "diaries", query: { tags: tag } });
 }
 
 function openWiki(title: string) {

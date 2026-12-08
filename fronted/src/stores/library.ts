@@ -327,7 +327,7 @@ export const useLibraryStore = defineStore("library", {
 
       const experience = await createExperienceApi({
         diaryId: diary.id,
-        title: `${draft.title} —— 经验提炼`,
+        title: draft.title,
         problem: draft.extraction.problem,
         cause: draft.extraction.cause,
         solution: draft.extraction.solution,

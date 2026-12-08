@@ -893,7 +893,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (withExperience) {
             ExperienceCreateRequest experienceRequest = new ExperienceCreateRequest();
             experienceRequest.setDiaryId(diary.getId());
-            experienceRequest.setTitle(Texts.truncate(draft.getTitle() + " —— 经验提炼", 200));
+            experienceRequest.setTitle(Texts.truncate(draft.getTitle(), 200));
             experienceRequest.setProblem(blankToPending(draft.getProblem()));
             experienceRequest.setCause(blankToPending(draft.getCause()));
             experienceRequest.setSolution(blankToPending(draft.getSolution()));

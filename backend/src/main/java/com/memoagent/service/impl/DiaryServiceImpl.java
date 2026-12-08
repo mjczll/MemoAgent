@@ -108,9 +108,16 @@ public class DiaryServiceImpl implements DiaryService {
         }
         if (StringUtils.hasText(query.getKeyword())) {
             String keyword = query.getKeyword().trim();
-            wrapper.and(item -> item.like(Diary::getTitle, keyword)
-                    .or().like(Diary::getSummary, keyword)
-                    .or().like(Diary::getContent, keyword));
+            List<Long> tagMatched = diaryIdsByTagNameLike(keyword);
+            wrapper.and(item -> {
+                item.like(Diary::getTitle, keyword)
+                        .or().like(Diary::getSummary, keyword)
+                        .or().like(Diary::getContent, keyword);
+                // 标签不在主表字段里，LIKE 覆盖不到；标签名含关键词的日记按 id 并入
+                if (!tagMatched.isEmpty()) {
+                    item.or(w -> w.in(Diary::getId, tagMatched));
+                }
+            });
         }
         if (StringUtils.hasText(query.getTags()) && !"all".equalsIgnoreCase(query.getTags())) {
             List<String> tagNames = Arrays.stream(query.getTags().split(","))
@@ -361,11 +368,21 @@ public class DiaryServiceImpl implements DiaryService {
                 .stream().map(Knowledge::getId).toList();
     }
 
+    /** 标签名包含关键词的日记 id（标签存关联表，主表 LIKE 覆盖不到，关键词检索单独接入）。 */
+    private List<Long> diaryIdsByTagNameLike(String keyword) {
+        List<Tag> tags = tagMapper.selectList(Wrappers.<Tag>lambdaQuery().like(Tag::getName, keyword));
+        if (tags.isEmpty()) {
+            return List.of();
+        }
+        return diaryTagMapper.selectList(Wrappers.<DiaryTag>lambdaQuery()
+                        .in(DiaryTag::getTagId, tags.stream().map(Tag::getId).toList()))
+                .stream().map(DiaryTag::getDiaryId).distinct().toList();
+    }
+
     /**
      * 按标签名集合查日记 id（当前用户的日记范围内），多标签为 AND 语义：
      * 返回同时包含全部选中标签的日记；任一标签无记录则返回空。
-     */
-    private List<Long> diaryIdsByTags(List<String> tagNames) {
+     */    private List<Long> diaryIdsByTags(List<String> tagNames) {
         if (tagNames.isEmpty()) {
             return List.of();
         }

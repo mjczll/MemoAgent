@@ -59,7 +59,9 @@
           @click="onRowClick(item, $event)"
           @dragstart="onDragStart(item, $event)"
         >
-          <span v-if="item.pinned" class="thread-pin" aria-label="已置顶" />
+          <span v-if="item.pinned" class="thread-pin" aria-label="已置顶">
+            <SvgIcon name="pin" :size="12" />
+          </span>
           <input
             v-if="editingId === item.id"
             :data-rename="item.id"

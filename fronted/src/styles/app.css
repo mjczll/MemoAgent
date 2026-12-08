@@ -2427,13 +2427,12 @@ details.fold .fold-body {
   text-overflow: ellipsis;
 }
 
-/* 置顶标记：标题前的小圆点 */
+/* 置顶标记：标题前的图钉图标（SvgIcon pin，跟随主题强调色） */
 .thread-pin {
   flex: 0 0 auto;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent, #9bd0ff);
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent, #9bd0ff);
 }
 
 /* 行内重命名：直接顶替标题位置，高度与一行文字接近，不撑高整行 */
