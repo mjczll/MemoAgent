@@ -68,9 +68,14 @@
                 <span>{{ item.domain }}</span>
                 <span>{{ item.category }}</span>
                 <span>互链 {{ item.relatedIds.length }}</span>
+                <span v-if="item.sourceExperienceIds.length">来源经验 {{ item.sourceExperienceIds.length }}</span>
                 <span>{{ relative(item.updatedAt) }}更新</span>
               </div>
-              <div class="desc">{{ item.summary }}</div>
+              <div class="desc">{{ previewText(item) }}</div>
+              <div v-if="item.tags.length" class="kb-tags">
+                <span v-for="tag in item.tags.slice(0, 4)" :key="tag" class="kb-tag">{{ tag }}</span>
+                <span v-if="item.tags.length > 4" class="kb-tag more">+{{ item.tags.length - 4 }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -86,7 +91,8 @@
       </EmptyState>
     </template>
 
-    <ModalDialog v-model="showCreate" title="新建知识条目" width="680px">
+    <!-- 点蒙层/✕误关时若有内容，先询问是否存为草稿（草稿中心可恢复） -->
+    <ModalDialog v-model="showCreate" title="新建知识条目" width="680px" guard-close @request-close="handleRequestClose">
       <div class="stack">
         <div class="field">
           <label>标题</label>
@@ -124,12 +130,26 @@
         </div>
       </template>
     </ModalDialog>
+
+    <!-- 误关确认：是否把已填内容存为草稿 -->
+    <ModalDialog v-model="showCloseConfirm" title="是否保存为草稿？" variant="confirm" width="420px">
+      <p class="small" style="margin: 0">
+        弹窗里有未保存的内容。可以先存为草稿（在草稿中心恢复继续填写），也可以放弃这些内容。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="showCloseConfirm = false">继续编辑</button>
+          <button class="btn sm" @click="discardCreate">不保存</button>
+          <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import EmptyState from "@/components/base/EmptyState.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
@@ -141,11 +161,14 @@ import SuggestCombo from "@/components/base/SuggestCombo.vue";
 import { collectDomains, normalizeDomain } from "@/lib/domain";
 import { relative } from "@/lib/format";
 import { useFilterSync } from "@/lib/filterSync";
+import { getManualDraft, removeManualDraft, saveManualDraft } from "@/lib/manualDrafts";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
+import type { Knowledge } from "@/types";
 import type { Mastery } from "@/types";
 
 const router = useRouter();
+const route = useRoute();
 const library = useLibraryStore();
 const ui = useUiStore();
 
@@ -184,6 +207,56 @@ const createForm = reactive({
 const stats = computed(() => library.stats);
 const knownDomains = computed(() => collectDomains(library.knowledge));
 const canCreate = computed(() => Boolean(createForm.title.trim() && createForm.domain.trim()));
+
+/* ---------- 误关守卫：点蒙层/✕ 时询问是否存为草稿 ---------- */
+
+const showCloseConfirm = ref(false);
+
+const createHasContent = computed(() =>
+  Object.values(createForm).some((v) => String(v).trim() !== ""),
+);
+
+function handleRequestClose() {
+  if (createHasContent.value) {
+    showCloseConfirm.value = true;
+    return;
+  }
+  showCreate.value = false;
+}
+
+function discardCreate() {
+  showCloseConfirm.value = false;
+  showCreate.value = false;
+  ui.toast("已放弃未保存的内容");
+}
+
+function saveAsDraft() {
+  showCloseConfirm.value = false;
+  showCreate.value = false;
+  saveManualDraft("knowledge", createForm.title, { ...createForm });
+  ui.toast("已存入草稿中心");
+}
+
+/* ---------- 从草稿中心恢复：?restoreDraft=<id> 灌回表单 ---------- */
+
+onMounted(() => {
+  const draftId = String(route.query.restoreDraft ?? "");
+  if (!draftId) return;
+  const draft = getManualDraft(draftId);
+  if (!draft || draft.type !== "knowledge") return;
+  Object.assign(createForm, {
+    title: "",
+    domain: "",
+    category: "",
+    tagsText: "",
+    content: "",
+    ...draft.payload,
+  });
+  removeManualDraft(draftId);
+  showCreate.value = true;
+  // 清掉 query，避免刷新时重复恢复
+  router.replace({ query: { ...route.query, restoreDraft: undefined } });
+});
 
 const masteryOptions = [
   { value: "all", label: "全部掌握度" },
@@ -233,6 +306,20 @@ const groups = computed(() => {
   return [...map.entries()].map(([category, items]) => ({ category, items }));
 });
 
+/**
+ * 行内预览：一行封顶，格式统一。
+ * 有正文时优先展示正文（轻量去 Markdown 记号、空白归一）；没有正文时回落摘要。
+ */
+function previewText(item: Knowledge): string {
+  const raw = (item.content ?? "").trim();
+  if (!raw) return item.summary ?? "";
+  return raw
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*`_>[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function openCreate() {
   createForm.title = "";
   createForm.domain = "";
@@ -273,3 +360,42 @@ async function create() {
   }
 }
 </script>
+
+<style scoped>
+/* 知识行：预览一行封顶（仅本页，不影响日记/草稿/搜索的同款行） */
+.list-row {
+  padding: 12px 14px;
+}
+
+.list-row .meta {
+  margin-top: 2px;
+}
+
+.list-row .desc {
+  margin-top: 4px;
+  line-height: 1.55;
+  -webkit-line-clamp: 1;
+}
+
+/* 标签行：弱化中性胶囊，与经验页同款口径 */
+.kb-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.kb-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--mute);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.kb-tag.more {
+  background: transparent;
+  color: var(--faint);
+}
+</style>

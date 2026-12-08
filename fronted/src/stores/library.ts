@@ -355,7 +355,6 @@ export const useLibraryStore = defineStore("library", {
         title: string;
         content: string;
         experienceIds?: number[];
-        knowledgeIds?: number[];
         relatedDiaryIds?: number[];
       },
     ) {
@@ -369,7 +368,8 @@ export const useLibraryStore = defineStore("library", {
         tags: patch.tags ?? current?.tags,
         // 全量替换语义：调用方不带时回落到既有关联，避免误删
         experienceIds: patch.experienceIds ?? current?.experienceIds?.map(Number),
-        knowledgeIds: patch.knowledgeIds ?? current?.knowledgeIds?.map(Number),
+        // 日记—知识直接关联已退役（知识经经验卡间接关联）：编辑保存即清理遗留行
+        knowledgeIds: [],
         relatedDiaryIds: patch.relatedDiaryIds ?? current?.relatedDiaryIds?.map(Number),
       });
       this.diaries = upsertById(this.diaries, diary);

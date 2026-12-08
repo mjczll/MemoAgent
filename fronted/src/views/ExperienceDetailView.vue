@@ -16,6 +16,7 @@
           </div>
         </div>
         <div class="row">
+          <button class="btn sm primary" @click="openEdit">编辑</button>
           <button class="btn sm" @click="router.push(`/diaries/${item.diaryId}`)">查看来源日记</button>
         </div>
       </div>
@@ -44,7 +45,7 @@
           </div>
         </div>
 
-        <div class="panel ai-block">
+        <div v-if="item.lesson?.trim()" class="panel ai-block">
           <div class="panel-head"><b>经验 · 一句话带走</b></div>
           <div class="panel-body">
             <MarkdownView :text="`> ${item.lesson}`" />
@@ -86,14 +87,66 @@
   <EmptyState v-else icon="🕳" title="找不到这张经验卡" hint="它可能随来源日记一起被删除了。">
     <button class="btn primary sm" @click="router.push('/experiences')">返回经验列表</button>
   </EmptyState>
+
+  <!-- 编辑经验卡：内容字段可改，来源日记不可换（经验只归属来源日记） -->
+  <ModalDialog v-model="showEdit" title="编辑经验卡" width="680px">
+    <div class="stack">
+      <div class="field">
+        <label>标题</label>
+        <input v-model="editForm.title" class="input" maxlength="200" />
+      </div>
+      <div class="field">
+        <label>领域</label>
+        <SuggestCombo
+          v-model="editForm.domain"
+          :options="domainChoices"
+          :maxlength="64"
+          placeholder="选择已有领域，或输入新领域"
+          aria-label="选择领域"
+        />
+      </div>
+      <div class="field">
+        <label>问题（必填）</label>
+        <textarea v-model="editForm.problem" class="textarea" style="min-height: 72px" />
+      </div>
+      <div class="field">
+        <label>原因</label>
+        <textarea v-model="editForm.cause" class="textarea" style="min-height: 60px" />
+      </div>
+      <div class="field">
+        <label>解决方案</label>
+        <textarea v-model="editForm.solution" class="textarea" style="min-height: 60px" />
+      </div>
+      <div class="field">
+        <label>经验</label>
+        <textarea v-model="editForm.lesson" class="textarea" style="min-height: 60px" />
+      </div>
+      <div class="field">
+        <label>标签（逗号分隔）</label>
+        <input v-model="editForm.tagsText" class="input" placeholder="Redis, 缓存" />
+      </div>
+      <p class="small faint" style="margin: 0">来源日记不可更换；关联知识请到知识详情页的「来源经验」中维护。</p>
+    </div>
+    <template #foot>
+      <div class="row" style="justify-content: flex-end; width: 100%">
+        <button class="btn" @click="showEdit = false">取消</button>
+        <button class="btn primary" :disabled="!canSaveEdit || savingEdit" @click="saveEdit">
+          {{ savingEdit ? "保存中…" : "保存" }}
+        </button>
+      </div>
+    </template>
+  </ModalDialog>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { errorMessage } from "@/api/http";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
+import ModalDialog from "@/components/base/ModalDialog.vue";
 import StackPath from "@/components/base/StackPath.vue";
+import SuggestCombo from "@/components/base/SuggestCombo.vue";
 import TagRow from "@/components/base/TagRow.vue";
 import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
@@ -135,6 +188,70 @@ const pathNodes = computed(() => {
 
 function searchTag(tag: string) {
   router.push({ name: "search", query: { q: tag } });
+}
+
+/* ---------- 编辑经验卡：内容字段可改，来源日记与关联知识不在经验侧维护 ---------- */
+
+const showEdit = ref(false);
+const savingEdit = ref(false);
+const editForm = reactive({
+  title: "",
+  domain: "",
+  problem: "",
+  cause: "",
+  solution: "",
+  lesson: "",
+  tagsText: "",
+});
+
+/** 领域候选 = 已有经验的领域去重（与新建经验弹窗同一口径） */
+const domainChoices = computed(() =>
+  [...new Set(library.experiences.map((e) => e.domain).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+);
+
+const canSaveEdit = computed(() =>
+  Boolean(editForm.title.trim() && editForm.problem.trim()),
+);
+
+function openEdit() {
+  const e = item.value;
+  if (!e) return;
+  Object.assign(editForm, {
+    title: e.title,
+    domain: e.domain ?? "",
+    problem: e.problem,
+    cause: e.cause ?? "",
+    solution: e.solution ?? "",
+    lesson: e.lesson ?? "",
+    tagsText: e.tags.join(", "),
+  });
+  showEdit.value = true;
+}
+
+async function saveEdit() {
+  if (!item.value || !canSaveEdit.value || savingEdit.value) return;
+  savingEdit.value = true;
+  const tags = editForm.tagsText
+    .split(/[,，、\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  try {
+    await library.updateExperience(item.value.id, {
+      title: editForm.title.trim(),
+      problem: editForm.problem.trim(),
+      cause: editForm.cause.trim(),
+      solution: editForm.solution.trim(),
+      lesson: editForm.lesson.trim(),
+      domain: editForm.domain.trim(),
+      tags,
+    });
+    showEdit.value = false;
+    ui.toast("经验卡已更新");
+  } catch (error) {
+    ui.toast(errorMessage(error, "保存失败"), "error");
+  } finally {
+    savingEdit.value = false;
+  }
 }
 </script>
 

@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 public class KnowledgeServiceImpl implements KnowledgeService {
 
     private static final String PRIVATE = "private";
-    private static final String DEFAULT_DOMAIN = "项目开发";
+    private static final String DEFAULT_DOMAIN = "未分类";
 
     private final KnowledgeMapper knowledgeMapper;
     private final TagMapper tagMapper;
@@ -253,12 +253,6 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             link.setExperienceId(experienceId);
             link.setKnowledgeId(knowledgeId);
             experienceKnowledgeMapper.insert(link);
-            if (experience.getDiaryId() != null) {
-                DiaryKnowledge diaryLink = new DiaryKnowledge();
-                diaryLink.setDiaryId(experience.getDiaryId());
-                diaryLink.setKnowledgeId(knowledgeId);
-                diaryKnowledgeMapper.insert(diaryLink);
-            }
             result.add(experienceId);
         }
         return result;
@@ -373,6 +367,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         vo.setDomain(knowledge.getDomain());
         vo.setTags(tags);
         vo.setSummary(knowledge.getSummary());
+        vo.setContent(knowledge.getContent());
         vo.setRelatedIds(relatedIds);
         vo.setSourceExperienceIds(sourceIds);
         vo.setMastery(knowledge.getMastery());

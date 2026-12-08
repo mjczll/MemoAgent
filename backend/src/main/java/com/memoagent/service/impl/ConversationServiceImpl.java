@@ -246,7 +246,7 @@ public class ConversationServiceImpl implements ConversationService {
             }
             buffer.markDone(id, turnId, StringUtils.hasText(text) ? StreamTurnBuffer.DONE : StreamTurnBuffer.FAILED);
         }
-        SseEmitter emitter = new SseEmitter(180_000L);
+        SseEmitter emitter = new SseEmitter(300_000L);
         long from = Math.max(offset, 0);
         resumeExecutor.execute(() -> streamResumedChunks(emitter, conversation, turnId, from));
         return emitter;
@@ -437,7 +437,7 @@ public class ConversationServiceImpl implements ConversationService {
         String turnId = UUID.randomUUID().toString();
         // Redis 不可用时 buffered=false：断连退回「止损」旧行为，在线推送不受影响
         boolean buffered = buffer.start(conversation.getId(), turnId);
-        SseEmitter emitter = new SseEmitter(180_000L);
+        SseEmitter emitter = new SseEmitter(300_000L);
         ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered);
 
         // 用户主动停止：dispose 订阅 + 半截内容落库。error 回调里的取消异常也会走到这，finished 标志防重入
@@ -483,9 +483,9 @@ public class ConversationServiceImpl implements ConversationService {
         });
         // 只读查询按轮包装：listAssets 的结果要同时进 refs，页面才有引用胶囊
         TurnAssetTools assetTools = new TurnAssetTools(assetQueryTools, tools);
-        // 180 秒无输出超时：LLM 挂死时轮子不能永远占着对话（续播模式下 emitter 超时已不管这事）
+        // 300 秒无输出超时：LLM 挂死时轮子不能永远占着对话（续播模式下 emitter 超时已不管这事）
         Disposable disposable = conversationModel.streamReply(prompt, tools, assetTools)
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(300))
                 .subscribe(
                         token -> {
                             if (token == null || token.isEmpty()) {

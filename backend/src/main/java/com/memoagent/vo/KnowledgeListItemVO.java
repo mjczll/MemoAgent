@@ -15,6 +15,8 @@ public class KnowledgeListItemVO {
     private String domain;
     private List<String> tags;
     private String summary;
+    /** 正文全文：知识页列表的正文预览需要（个人知识库量级，不分页截断） */
+    private String content;
     private List<Long> relatedIds;
     private List<Long> sourceExperienceIds;
     private String mastery;

@@ -57,7 +57,7 @@ import java.util.stream.Collectors;
 public class ExperienceServiceImpl implements ExperienceService {
 
     private static final String PRIVATE = "private";
-    private static final String DEFAULT_DOMAIN = "项目开发";
+    private static final String DEFAULT_DOMAIN = "未分类";
 
     private final ExperienceMapper experienceMapper;
     private final DiaryMapper diaryMapper;
@@ -205,7 +205,8 @@ public class ExperienceServiceImpl implements ExperienceService {
             linkDiary(diaryId, experienceId);
             linked.add(experienceId);
         }
-        rebuildDiaryKnowledge(diaryId);
+        // 日记—知识直接关联已退役（知识经经验卡间接关联）：不再镜像生成，顺手清理遗留行
+        purgeDiaryKnowledge(diaryId);
     }
 
     private Diary requireDiary(Long diaryId) {
@@ -291,27 +292,13 @@ public class ExperienceServiceImpl implements ExperienceService {
             experienceLink.setKnowledgeId(knowledgeId);
             experienceKnowledgeMapper.insert(experienceLink);
         }
-        rebuildDiaryKnowledge(diaryId);
+        // 日记—知识直接关联已退役（知识经经验卡间接关联）：不再镜像生成，顺手清理遗留行
+        purgeDiaryKnowledge(diaryId);
     }
 
-    private void rebuildDiaryKnowledge(Long diaryId) {
+    /** 清掉该日记的日记—知识直接关联遗留行（知识改经经验卡间接关联，不再在日记上镜像） */
+    private void purgeDiaryKnowledge(Long diaryId) {
         diaryKnowledgeMapper.delete(Wrappers.<DiaryKnowledge>lambdaQuery().eq(DiaryKnowledge::getDiaryId, diaryId));
-        List<Experience> experiences = experienceMapper.selectList(
-                Wrappers.<Experience>lambdaQuery().eq(Experience::getDiaryId, diaryId));
-        if (experiences.isEmpty()) {
-            return;
-        }
-        List<Long> experienceIds = experiences.stream().map(Experience::getId).toList();
-        Set<Long> knowledgeIds = new LinkedHashSet<>();
-        experienceKnowledgeMapper.selectList(Wrappers.<ExperienceKnowledge>lambdaQuery()
-                        .in(ExperienceKnowledge::getExperienceId, experienceIds))
-                .forEach(item -> knowledgeIds.add(item.getKnowledgeId()));
-        for (Long knowledgeId : knowledgeIds) {
-            DiaryKnowledge diaryLink = new DiaryKnowledge();
-            diaryLink.setDiaryId(diaryId);
-            diaryLink.setKnowledgeId(knowledgeId);
-            diaryKnowledgeMapper.insert(diaryLink);
-        }
     }
 
     private void replaceRelated(Long knowledgeId, List<Long> relatedIds) {

@@ -16,7 +16,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.memoagent.entity.Diary;
 import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
-import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
 import com.memoagent.entity.Experience;
 import com.memoagent.entity.ExperienceKnowledge;
@@ -26,7 +25,6 @@ import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
 import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
-import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
 import com.memoagent.mapper.DiaryTagMapper;
 import com.memoagent.mapper.ExperienceKnowledgeMapper;
@@ -44,8 +42,9 @@ import lombok.RequiredArgsConstructor;
 /**
  * 织网实现。规则从 fronted/src/lib/graph.ts 逐行移植：
  *
- * 边语义：提炼（日记→经验）、沉淀（经验→知识）、关联（日记→知识）、相关（知识↔知识）、归属（实体→领域）
- * 权重：领域 8+条数×1.6、知识 4+互链×0.9+来源经验×0.9、经验 5+知识×0.9、日记 3.5+关联×0.7
+ * 边语义：提炼（日记→经验）、沉淀（经验→知识）、相关（知识↔知识）、归属（实体→领域）。
+ * 日记—知识直接关联已退役（2026-12-08 拍板）：知识经经验卡间接关联日记，不再织「关联」边。
+ * 权重：领域 8+条数×1.6、知识 4+互链×0.9+来源经验×0.9、经验 5+知识×0.9、日记 3.5+经验×0.7
  *
  * 与旧版的两处差异（均为已拍板的决策）：
  * 1. 领域不再依赖前端 DOMAINS mock，直接聚合数据的真实 domain；
@@ -62,7 +61,6 @@ public class GraphServiceImpl implements GraphService {
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
     private final DiaryExperienceMapper diaryExperienceMapper;
-    private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeRelatedMapper knowledgeRelatedMapper;
     private final DiaryDiaryMapper diaryDiaryMapper;
@@ -163,8 +161,6 @@ public class GraphServiceImpl implements GraphService {
 
         List<DiaryExperience> diaryExperiences = diaryExperienceMapper.selectList(
                 Wrappers.<DiaryExperience>lambdaQuery());
-        List<DiaryKnowledge> diaryKnowledges = diaryKnowledgeMapper.selectList(
-                Wrappers.<DiaryKnowledge>lambdaQuery());
         List<ExperienceKnowledge> experienceKnowledges = experienceKnowledgeMapper.selectList(
                 Wrappers.<ExperienceKnowledge>lambdaQuery());
         List<KnowledgeRelated> knowledgeRelateds = knowledgeRelatedMapper.selectList(
@@ -182,8 +178,6 @@ public class GraphServiceImpl implements GraphService {
 
         Map<Long, Set<Long>> experienceIdsByDiary = groupTargets(diaryExperiences, DiaryExperience::getDiaryId,
                 DiaryExperience::getExperienceId, diaryIds);
-        Map<Long, Set<Long>> knowledgeIdsByDiary = groupTargets(diaryKnowledges, DiaryKnowledge::getDiaryId,
-                DiaryKnowledge::getKnowledgeId, diaryIds);
         Map<Long, Set<Long>> knowledgeIdsByExperience = groupTargets(experienceKnowledges, ExperienceKnowledge::getExperienceId,
                 ExperienceKnowledge::getKnowledgeId, experienceIds);
         Map<Long, Set<Long>> experienceIdsByKnowledge = groupTargets(experienceKnowledges, ExperienceKnowledge::getKnowledgeId,
@@ -255,8 +249,7 @@ public class GraphServiceImpl implements GraphService {
             node.setRefId(String.valueOf(item.getId()));
             // diary 表没有 visibility 列，服务层一直按 private 输出，沿用该语义
             node.setVisibility("private");
-            int links = experienceIdsByDiary.getOrDefault(item.getId(), Set.of()).size()
-                    + knowledgeIdsByDiary.getOrDefault(item.getId(), Set.of()).size();
+            int links = experienceIdsByDiary.getOrDefault(item.getId(), Set.of()).size();
             node.setWeight(3.5 + links * 0.7);
             node.setUpdatedAt(iso(item.getCreatedAt()));
             graph.getNodes().add(node);
@@ -273,22 +266,9 @@ public class GraphServiceImpl implements GraphService {
             }
         }
 
-        // 经验 → 知识：沉淀
+        // 经验 → 知识：沉淀（日记侧不再建直接关联，知识经经验卡间接关联日记）
         for (ExperienceKnowledge link : experienceKnowledges) {
             addEdge(edgeByKey, nodeIds, "experience:" + link.getExperienceId(), "knowledge:" + link.getKnowledgeId(), "沉淀");
-        }
-
-        // 日记 → 知识：关联（经验上已挂的知识也算到它所属的日记，与旧版一致）
-        for (DiaryKnowledge link : diaryKnowledges) {
-            addEdge(edgeByKey, nodeIds, "diary:" + link.getDiaryId(), "knowledge:" + link.getKnowledgeId(), "关联");
-        }
-        for (Experience item : experiences) {
-            if (item.getDiaryId() == null || !diaryIds.contains(item.getDiaryId())) {
-                continue;
-            }
-            for (Long knowledgeId : knowledgeIdsByExperience.getOrDefault(item.getId(), Set.of())) {
-                addEdge(edgeByKey, nodeIds, "diary:" + item.getDiaryId(), "knowledge:" + knowledgeId, "关联");
-            }
         }
 
         // 知识 ↔ 知识：相关

@@ -9,6 +9,7 @@
           共 {{ library.experiences.length }} 条 · 将问题、原因与解决方案，沉淀为可复用的经验。
         </p>
       </div>
+      <button type="button" class="btn primary" @click="openCreate">新建经验</button>
     </div>
 
     <!-- 筛选：与日记/知识库同一套 FilterBar 组件 -->
@@ -97,25 +98,106 @@
           <path d="m1.8 11.4 6.2 3.4 6.2-3.4" />
         </svg>
         <b class="xp-state-title">还没有匹配的经验卡</b>
-        <p class="xp-state-hint">尝试调整搜索条件，或者通过对话沉淀新的经验。</p>
+        <p class="xp-state-hint">尝试调整搜索条件，手动新建经验，或通过对话沉淀。</p>
         <button type="button" class="btn primary sm" @click="router.push('/')">去对话 →</button>
       </div>
     </template>
+
+    <!-- 手动新建经验卡：经验必须归属一篇来源日记（后端 diaryId @NotNull 兜底）；
+         点蒙层/✕误关时若有内容，先询问是否存为草稿（草稿中心可恢复） -->
+    <ModalDialog v-model="showCreate" title="新建经验卡" width="680px" guard-close @request-close="handleRequestClose">
+      <div class="stack">
+        <div class="field">
+          <label>来源日记（必选，经验归属于一篇日记）</label>
+          <select v-model="createForm.diaryId" class="input" aria-label="选择来源日记">
+            <option value="" disabled>选择来源日记…</option>
+            <option v-for="d in diaryOptions" :key="d.id" :value="d.id">{{ d.label }}</option>
+          </select>
+          <p v-if="!library.diaries.length" class="small faint" style="margin: 4px 0 0">
+            还没有日记，先写一篇日记再回来沉淀经验。
+          </p>
+        </div>
+        <div class="field">
+          <label>标题</label>
+          <input v-model="createForm.title" class="input" maxlength="200" placeholder="例如：Redis 缓存击穿的排查思路" />
+        </div>
+        <div class="field">
+          <label>领域</label>
+          <SuggestCombo
+            v-model="createForm.domain"
+            :options="domainChoices"
+            :maxlength="64"
+            placeholder="选择已有领域，或输入新领域"
+            aria-label="选择领域"
+          />
+        </div>
+        <div class="field">
+          <label>问题（必填）</label>
+          <textarea v-model="createForm.problem" class="textarea" style="min-height: 72px" placeholder="当时遇到了什么问题？" />
+        </div>
+        <div class="field">
+          <label>原因</label>
+          <textarea v-model="createForm.cause" class="textarea" style="min-height: 60px" placeholder="问题背后的原因" />
+        </div>
+        <div class="field">
+          <label>解决方案</label>
+          <textarea v-model="createForm.solution" class="textarea" style="min-height: 60px" placeholder="具体怎么解决的" />
+        </div>
+        <div class="field">
+          <label>经验</label>
+          <textarea v-model="createForm.lesson" class="textarea" style="min-height: 60px" placeholder="下次遇到同类问题可以复用什么" />
+        </div>
+        <div class="field">
+          <label>标签（逗号分隔）</label>
+          <input v-model="createForm.tagsText" class="input" placeholder="Redis, 缓存" />
+        </div>
+      </div>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%">
+          <button class="btn" @click="showCreate = false">取消</button>
+          <button class="btn primary" :disabled="!canCreate || creating" @click="create">
+            {{ creating ? "保存中…" : "保存" }}
+          </button>
+        </div>
+      </template>
+    </ModalDialog>
+
+    <!-- 误关确认：是否把已填内容存为草稿 -->
+    <ModalDialog v-model="showCloseConfirm" title="是否保存为草稿？" variant="confirm" width="420px">
+      <p class="small" style="margin: 0">
+        弹窗里有未保存的内容。可以先存为草稿（在草稿中心恢复继续填写），也可以放弃这些内容。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="showCloseConfirm = false">继续编辑</button>
+          <button class="btn sm" @click="discardCreate">不保存</button>
+          <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { createExperience } from "@/api/experience";
+import { errorMessage } from "@/api/http";
 import SvgIcon from "@/components/base/SvgIcon.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
 import FilterSearch from "@/components/base/FilterSearch.vue";
 import FilterSelect from "@/components/base/FilterSelect.vue";
+import ModalDialog from "@/components/base/ModalDialog.vue";
+import SuggestCombo from "@/components/base/SuggestCombo.vue";
 import { useFilterSync } from "@/lib/filterSync";
+import { getManualDraft, removeManualDraft, saveManualDraft } from "@/lib/manualDrafts";
 import { useLibraryStore } from "@/stores/library";
+import { useUiStore } from "@/stores/ui";
 
 const router = useRouter();
+const route = useRoute();
 const library = useLibraryStore();
+const ui = useUiStore();
 
 /** 领域会随记录无限增长，所以用下拉而不是胶囊（筛选语言规范） */
 const { filters, applyRoute, writeRoute } = useFilterSync({
@@ -159,6 +241,136 @@ const loadError = computed(() => library.experiencesError);
 /** 后端不可用时的重试入口 */
 async function retry() {
   await library.refreshExperiences();
+}
+
+/* ---------- 手动新建经验卡：来源日记必选 ---------- */
+
+const showCreate = ref(false);
+const creating = ref(false);
+const createForm = reactive({
+  diaryId: "",
+  title: "",
+  domain: "",
+  problem: "",
+  cause: "",
+  solution: "",
+  lesson: "",
+  tagsText: "",
+});
+
+const diaryOptions = computed(() =>
+  library.diaries.map((d) => ({
+    id: d.id,
+    label: `${d.title}（${d.date}）`,
+  })),
+);
+
+/** 领域候选 = 已有经验的领域去重（经验与知识领域口径一致，但不混用知识页的候选） */
+const domainChoices = computed(() =>
+  [...new Set(library.experiences.map((e) => e.domain).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+);
+
+const canCreate = computed(() =>
+  Boolean(createForm.diaryId && createForm.title.trim() && createForm.problem.trim()),
+);
+
+/* ---------- 误关守卫：点蒙层/✕ 时询问是否存为草稿 ---------- */
+
+const showCloseConfirm = ref(false);
+
+const createHasContent = computed(() =>
+  Object.values(createForm).some((v) => String(v).trim() !== ""),
+);
+
+function handleRequestClose() {
+  if (createHasContent.value) {
+    showCloseConfirm.value = true;
+    return;
+  }
+  showCreate.value = false;
+}
+
+function discardCreate() {
+  showCloseConfirm.value = false;
+  showCreate.value = false;
+  ui.toast("已放弃未保存的内容");
+}
+
+function saveAsDraft() {
+  showCloseConfirm.value = false;
+  showCreate.value = false;
+  saveManualDraft("experience", createForm.title, { ...createForm });
+  ui.toast("已存入草稿中心");
+}
+
+/* ---------- 从草稿中心恢复：?restoreDraft=<id> 灌回表单 ---------- */
+
+onMounted(async () => {
+  const draftId = String(route.query.restoreDraft ?? "");
+  if (!draftId) return;
+  const draft = getManualDraft(draftId);
+  if (!draft || draft.type !== "experience") return;
+  if (!library.diaries.length) await library.refreshDiaries();
+  Object.assign(createForm, {
+    diaryId: "",
+    title: "",
+    domain: "",
+    problem: "",
+    cause: "",
+    solution: "",
+    lesson: "",
+    tagsText: "",
+    ...draft.payload,
+  });
+  removeManualDraft(draftId);
+  showCreate.value = true;
+  // 清掉 query，避免刷新时重复恢复
+  router.replace({ query: { ...route.query, restoreDraft: undefined } });
+});
+
+async function openCreate() {
+  // 来源日记下拉按需加载
+  if (!library.diaries.length) await library.refreshDiaries();
+  Object.assign(createForm, {
+    diaryId: "",
+    title: "",
+    domain: "",
+    problem: "",
+    cause: "",
+    solution: "",
+    lesson: "",
+    tagsText: "",
+  });
+  showCreate.value = true;
+}
+
+async function create() {
+  if (!canCreate.value || creating.value) return;
+  creating.value = true;
+  const tags = createForm.tagsText
+    .split(/[,，、\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  try {
+    const experience = await createExperience({
+      diaryId: createForm.diaryId,
+      title: createForm.title.trim(),
+      problem: createForm.problem.trim(),
+      cause: createForm.cause.trim() || undefined,
+      solution: createForm.solution.trim() || undefined,
+      lesson: createForm.lesson.trim() || undefined,
+      domain: createForm.domain.trim() || undefined,
+      tags,
+    });
+    showCreate.value = false;
+    ui.toast("经验卡已创建");
+    await library.refreshExperiences();
+    router.push(`/experiences/${experience.id}`);
+  } catch (error) {
+    ui.toast(errorMessage(error, "创建失败"), "error");
+  } finally {
+    creating.value = false;
+  }
 }
 </script>
 

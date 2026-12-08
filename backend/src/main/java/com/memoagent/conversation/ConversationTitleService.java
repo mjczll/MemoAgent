@@ -60,7 +60,7 @@ public class ConversationTitleService {
     private static final Pattern PREFIX = Pattern.compile("^(标题|题目|title)\\s*[:：]\\s*", Pattern.CASE_INSENSITIVE);
 
     /** 起标题是后台任务，超时就放弃：单线程池被一个卡住的调用占住，后面所有会话都排不上 */
-    private static final long TITLE_TIMEOUT_SECONDS = 25;
+    private static final long TITLE_TIMEOUT_SECONDS = 60;
 
     private static final String QUOTES = "「」『』“”‘’\"'《》";
 

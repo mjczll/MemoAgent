@@ -145,7 +145,9 @@
               </button>
             </div>
             <div>
-              <div class="small faint" style="margin-bottom: 6px">关联知识 · {{ knowledges.length }}</div>
+              <div class="small faint" style="margin-bottom: 6px">
+                关联知识 · {{ knowledges.length }}<span>（经经验卡间接关联）</span>
+              </div>
               <div
                 v-for="item in knowledges"
                 :key="item.id"
@@ -156,7 +158,7 @@
                 <span>{{ item.domain }} · {{ item.category }}</span>
                 <p>{{ item.title }}</p>
               </div>
-              <p v-if="!knowledges.length" class="small faint">还没有关联知识条目。</p>
+              <p v-if="!knowledges.length" class="small faint">还没有经经验卡间接关联的知识。</p>
             </div>
           </div>
         </div>
@@ -311,9 +313,18 @@ const experiences = computed(() => {
   const linked = new Set(diary.value?.experienceIds ?? []);
   return library.experiences.filter((item) => item.diaryId === diaryId.value || linked.has(item.id));
 });
-const knowledges = computed(() =>
-  library.knowledge.filter((item) => item.id && diary.value?.knowledgeIds.includes(item.id)),
-);
+/** 关联知识（间接）：本日记 + 关联日记的经验卡上挂载的知识；日记不再直接关联知识 */
+const knowledges = computed(() => {
+  const current = diary.value;
+  if (!current) return [];
+  const diaryIds = new Set<string>([current.id, ...(current.relatedDiaryIds ?? [])]);
+  const ids = new Set<string>();
+  for (const item of library.experiences) {
+    if (!item.diaryId || !diaryIds.has(item.diaryId)) continue;
+    for (const knowledgeId of item.knowledgeIds) ids.add(knowledgeId);
+  }
+  return library.knowledge.filter((item) => item.id && ids.has(item.id));
+});
 
 /** 勾选挂载的其它日记（diary—diary 有向关联）；列表未覆盖到的 id 静默跳过 */
 const relatedDiaries = computed(() =>

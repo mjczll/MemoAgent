@@ -158,7 +158,7 @@
           </div>
         </section>
 
-        <!-- 相关记录：按标题/正文语义召回旧资产，勾选的保存时挂关联（与草稿中心同构）；经验只展示不可勾（只归属来源日记） -->
+        <!-- 相关记录：按标题/正文语义召回旧资产，勾选的保存时挂关联（与草稿中心同构）；经验/知识只展示不可勾 -->
         <section class="panel side-panel">
           <div class="panel-head">
             <b>相关记录</b>
@@ -175,8 +175,8 @@
               @mouseenter="showPreview(item)"
               @mouseleave="hidePreview(item)"
             >
-              <!-- 经验不跨日记挂载：勾旧日记 = diary_diary，勾知识 = 关联知识，经验卡留在各自来源日记下 -->
-              <input v-if="item.type !== 'experience'" v-model="selectedRelated[relationKey(item)]" type="checkbox" />
+              <!-- 经验/知识只展示不可勾：勾旧日记 = diary_diary；知识经经验卡间接关联，不再直接挂日记 -->
+              <input v-if="item.type === 'diary'" v-model="selectedRelated[relationKey(item)]" type="checkbox" />
               <span
                 class="related-text"
                 tabindex="0"
@@ -451,7 +451,7 @@ function openRelated(item: RelatedItem) {
 function setAllRelated(value: boolean) {
   const next = { ...selectedRelated.value };
   for (const item of related.value) {
-    if (item.type === "experience") continue; // 经验不可勾
+    if (item.type !== "diary") continue; // 经验/知识只展示不可勾
     next[relationKey(item)] = value;
   }
   selectedRelated.value = next;
@@ -463,7 +463,7 @@ watch(
   (items) => {
     const next = { ...selectedRelated.value };
     for (const item of items) {
-      if (item.type === "experience") continue; // 经验不可勾，不进已选计数
+      if (item.type !== "diary") continue; // 经验/知识不可勾，不进已选计数
       const key = relationKey(item);
       if (next[key] === undefined) next[key] = true;
     }
@@ -497,16 +497,6 @@ function loadLinkedItems(diary: { experienceIds: string[]; knowledgeIds: string[
       type: "experience",
       id,
       title: assetTitle("experience", id) ?? `经验 #${id}`,
-      summary: "",
-      score: null,
-      linked: true,
-    });
-  }
-  for (const id of diary.knowledgeIds) {
-    items.push({
-      type: "knowledge",
-      id,
-      title: assetTitle("knowledge", id) ?? `知识 #${id}`,
       summary: "",
       score: null,
       linked: true,
@@ -558,22 +548,17 @@ async function recallRelated() {
   }
 }
 
-/** 勾选状态换算成提交用的 id 列表 */
-/** 收集保存时要提交的关联：经验不参与（只归属来源日记）；勾日记 = diary_diary，勾知识 = 关联知识 */
+/** 收集保存时要提交的关联：经验/知识不参与（知识经经验卡间接关联）；勾日记 = diary—diary 关联 */
 function collectRelatedIds() {
-  const knowledgeIds = new Set<number>();
   const relatedDiaryIds = new Set<number>();
   for (const item of related.value) {
     if (!selectedRelated.value[relationKey(item)]) continue;
-    const id = Number(item.id);
-    if (item.type === "knowledge") {
-      knowledgeIds.add(id);
-    } else if (item.type === "diary") {
+    if (item.type === "diary") {
       // 勾旧日记 = 只建立 diary—diary 关联；经验卡留在它自己的来源日记下，不重复挂载
-      relatedDiaryIds.add(id);
+      relatedDiaryIds.add(Number(item.id));
     }
   }
-  return { knowledgeIds: [...knowledgeIds], relatedDiaryIds: [...relatedDiaryIds] };
+  return { relatedDiaryIds: [...relatedDiaryIds] };
 }
 
 /* ---------- textarea 自适应高度：内容撑开、内部不出滚动条 ---------- */
@@ -708,7 +693,8 @@ async function save() {
   if (!canSave.value) return;
   const summary = form.summary.trim() || form.content.replace(/[#>*`\-\n]/g, " ").trim().slice(0, 60);
   // 经验不跨日记挂载：创建时恒空；编辑时不传该字段，由 store 回落既有关联（后端会过滤跨源行）
-  const { knowledgeIds, relatedDiaryIds } = collectRelatedIds();
+  // 知识不再直接挂日记：创建/编辑都不传 knowledgeIds（编辑保存由 store 清理遗留直接关联）
+  const { relatedDiaryIds } = collectRelatedIds();
   const experienceIds: number[] | undefined = isEdit.value ? undefined : [];
   saving.value = true;
   saveFailed.value = false;
@@ -723,7 +709,6 @@ async function save() {
           content: form.content,
           origin: "manual",
           experienceIds,
-          knowledgeIds,
           relatedDiaryIds,
         });
     if (isEdit.value) {
@@ -734,7 +719,6 @@ async function save() {
         summary,
         content: form.content,
         experienceIds,
-        knowledgeIds,
         relatedDiaryIds,
       });
     }

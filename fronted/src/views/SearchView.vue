@@ -25,9 +25,8 @@
     <div v-if="!keyword.trim()" class="panel">
       <div class="panel-head"><b>最近搜过</b></div>
       <div class="panel-body stack" style="gap: 12px">
-        <PromptChips v-if="history.length" :items="history" @pick="applyKeyword" />
-        <p v-else class="small faint" style="margin: 0">还没有搜索记录，试试下面的示例词。</p>
-        <PromptChips :items="EXAMPLES" @pick="applyKeyword" />
+        <PromptChips v-if="history.length" :items="history" removable @pick="applyKeyword" @remove="removeHistory" />
+        <p v-else class="small faint" style="margin: 0">还没有搜索记录。</p>
       </div>
     </div>
 
@@ -86,7 +85,6 @@ const route = useRoute();
 const router = useRouter();
 
 const HISTORY_KEY = "memoagent:search:v1";
-const EXAMPLES = ["缓存击穿", "Spring AI", "索引失效", "Tool Calling", "线程池 OOM", "双链笔记"];
 
 const keyword = ref(String(route.query.q ?? ""));
 
@@ -100,6 +98,16 @@ function loadHistory(): string[] {
 }
 
 const history = ref<string[]>(loadHistory());
+
+function saveHistory() {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value));
+}
+
+/** 删除单条搜索记录（chip 上的 ×），只删记录不触发搜索 */
+function removeHistory(item: string) {
+  history.value = history.value.filter((h) => h !== item);
+  saveHistory();
+}
 
 watch(
   () => route.query.q,

@@ -95,7 +95,12 @@
         </div>
 
         <div class="panel">
-          <div class="panel-head"><b>来源经验</b><span class="spacer" /><span class="badge">{{ sources.length }}</span></div>
+          <div class="panel-head">
+            <b>来源经验</b>
+            <span class="spacer" />
+            <span class="badge">{{ sources.length }}</span>
+            <button class="btn sm" @click="openSourcePicker">编辑来源</button>
+          </div>
           <div class="panel-body stack" style="gap: 8px">
             <div
               v-for="e in sources"
@@ -174,6 +179,35 @@
         </button>
         <p v-if="!linkCandidates.length" class="small faint">其它知识都已经建立互链了。</p>
       </div>
+    </ModalDialog>
+
+    <!-- 编辑来源经验：经验↔知识关联统一在知识侧维护（勾选=关联，取消勾选=解除） -->
+    <ModalDialog v-model="showSourcePicker" title="编辑来源经验" width="640px">
+      <div class="stack">
+        <div class="field">
+          <label>搜索经验（标题 / 问题 / 领域 / 标签）</label>
+          <input v-model="sourceKeyword" class="input" placeholder="输入关键词筛选…" />
+        </div>
+        <div class="pick-list">
+          <label v-for="e in sourceChoices" :key="e.id" class="pick-row">
+            <input v-model="pickedExperienceIds" type="checkbox" :value="e.id" />
+            <span class="pick-text">
+              <b>{{ e.title }}</b>
+              <small class="faint">{{ e.domain }} · {{ e.problem }}</small>
+            </span>
+          </label>
+          <p v-if="!sourceChoices.length" class="small faint" style="margin: 0">没有匹配的经验卡。</p>
+        </div>
+        <p class="small faint" style="margin: 0">勾选即设为这条知识的来源经验，取消勾选即解除；保存后按当前勾选全量更新。</p>
+      </div>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%">
+          <button class="btn" @click="showSourcePicker = false">取消</button>
+          <button class="btn primary" :disabled="savingSources" @click="saveSources">
+            {{ savingSources ? "保存中…" : "保存" }}
+          </button>
+        </div>
+      </template>
     </ModalDialog>
   </div>
 
@@ -312,6 +346,47 @@ async function addLink(id: string) {
   ui.toast("已建立双向互链");
 }
 
+/* ---------- 编辑来源经验：经验↔知识关联统一在知识侧维护 ---------- */
+
+const showSourcePicker = ref(false);
+const savingSources = ref(false);
+const sourceKeyword = ref("");
+const pickedExperienceIds = ref<string[]>([]);
+
+const sourceChoices = computed(() => {
+  const q = sourceKeyword.value.trim().toLowerCase();
+  return library.experiences
+    .filter((e) =>
+      !q
+        ? true
+        : [e.title, e.problem, e.domain, e.tags.join(" ")].join(" ").toLowerCase().includes(q),
+    )
+    .slice(0, 50);
+});
+
+async function openSourcePicker() {
+  // 经验列表按需加载（知识详情页平时只拉知识本身）
+  if (!library.experiences.length) await library.refreshExperiences();
+  pickedExperienceIds.value = item.value ? [...item.value.sourceExperienceIds] : [];
+  sourceKeyword.value = "";
+  showSourcePicker.value = true;
+}
+
+async function saveSources() {
+  const current = item.value;
+  if (!current || savingSources.value) return;
+  savingSources.value = true;
+  try {
+    await library.updateKnowledge(current.id, { sourceExperienceIds: [...pickedExperienceIds.value] });
+    showSourcePicker.value = false;
+    ui.toast("来源经验已更新");
+  } catch (error) {
+    ui.toast(errorMessage(error, "保存失败"), "error");
+  } finally {
+    savingSources.value = false;
+  }
+}
+
 async function removeKnowledge() {
   const target = item.value;
   if (!target) return;
@@ -347,5 +422,37 @@ function searchTag(tag: string) {
 .split .panel {
   background: var(--surface);
   border-radius: 10px;
+}
+
+/* ---------- 来源经验选择列表 ---------- */
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.pick-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pick-row:hover {
+  background: var(--surface-2);
+}
+
+.pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 </style>
