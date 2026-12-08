@@ -154,24 +154,51 @@
       </template>
     </div>
 
-    <!-- 选中节点信息卡 -->
+    <!-- 选中节点预览抽屉：相关引用同款——右侧滑入，预览数据 + 图内跳转 + 详情链接 -->
     <transition name="card">
-      <div v-if="selectedNode" class="node-card">
-        <div class="card-head">
-          <span class="card-kind" :class="`kind-${selectedNode.type}`">{{ typeLabel[selectedNode.type] }}</span>
-          <span class="card-domain faint">{{ selectedNode.domain }}</span>
+      <aside v-if="selectedNode" class="node-drawer" :aria-label="`节点预览：${selectedNode.label}`">
+        <header class="drawer-head">
+          <span class="ref-head-group">
+            <span class="card-kind" :class="`kind-${selectedNode.type}`">{{ typeLabel[selectedNode.type] }}</span>
+            <span v-if="selectedNode.domain" class="card-domain">{{ selectedNode.domain }}</span>
+          </span>
+          <button type="button" class="ref-close" aria-label="关闭" @click="closeDrawer">✕</button>
+        </header>
+        <div class="drawer-body">
+          <div class="drawer-title">{{ selectedNode.label }}</div>
+          <p v-if="nodeSummary" class="drawer-summary">{{ nodeSummary }}</p>
+          <p v-if="nodeDetailLoading" class="small faint drawer-loading">正在载入内容…</p>
+          <div v-else-if="nodeContent" class="drawer-content">{{ nodeContent }}</div>
+          <div class="drawer-meta">
+            <span><b>{{ selectedNode.degree }}</b> 个连接</span>
+            <span v-if="selectedNode.updatedAt">· {{ relative(selectedNode.updatedAt) }} 更新</span>
+          </div>
+          <div v-if="neighbors.length" class="drawer-links">
+            <div class="drawer-links-title">关联节点 · {{ neighbors.length }}</div>
+            <button
+              v-for="item in neighbors"
+              :key="`${item.type}-${item.id}`"
+              type="button"
+              class="link-card"
+              :title="`在图中查看「${item.label}」`"
+              @click="selectNeighbor(item)"
+            >
+              <span class="link-rel">{{ item.rel }}</span>
+              <span class="link-label">{{ item.label }}</span>
+            </button>
+          </div>
         </div>
-        <div class="card-title">{{ selectedNode.label }}</div>
-        <div v-if="selectedNode.summary" class="card-summary">{{ selectedNode.summary }}</div>
-        <div class="card-meta">
-          <span><b>{{ selectedNode.degree }}</b> 个连接</span>
-          <span v-if="selectedNode.updatedAt">· {{ relative(selectedNode.updatedAt) }} 更新</span>
-        </div>
-        <div class="card-actions">
-          <button class="btn sm" @click="openNode(selectedNode)">查看详情</button>
-          <button class="btn sm ghost" @click="select(null)">关闭</button>
-        </div>
-      </div>
+        <footer class="drawer-foot">
+          <button
+            type="button"
+            class="btn sm primary full-w"
+            :disabled="selectedNode.type === 'domain'"
+            @click="openNode(selectedNode)"
+          >
+            {{ selectedNode.type === "domain" ? "领域节点没有详情页" : "查看详情 →" }}
+          </button>
+        </footer>
+      </aside>
     </transition>
   </div>
 </template>
@@ -207,7 +234,14 @@ const SETTINGS_KEY = "memoagent:graph-settings:v2";
 // repulsion 2000 → charge -2000，配合 distanceMax 200 提供局部扩散；
 // attraction 80 → link strength 0.4；linkLength 130 保证节点间距大于节点半径。
 const DEFAULT_FORCES: ForcesConfig = { center: 20, repulsion: 2000, attraction: 80, linkLength: 130 };
-const DEFAULT_DISPLAY: DisplayConfig = { showLabels: true, textOpacity: 0.85, nodeScale: 1, linkWidth: 1 };
+const DEFAULT_DISPLAY: DisplayConfig = { showLabels: true, textOpacity: 0.9, nodeScale: 1, linkWidth: 1 };
+
+/** 旧版存档迁移：textOpacity 0.5 是旧引擎默认值，存量用户被动调暗过，视作未设置 */
+function migrateDisplay(saved?: Partial<DisplayConfig>): DisplayConfig {
+  const merged = { ...DEFAULT_DISPLAY, ...(saved ?? {}) };
+  if (merged.textOpacity <= 0.6) merged.textOpacity = DEFAULT_DISPLAY.textOpacity;
+  return merged;
+}
 
 interface GraphSettings {
   searchQuery: string;
@@ -250,11 +284,18 @@ const edgeFilter = ref<string[]>(Array.isArray(savedSettings?.edgeFilter) ? save
 
 /* ---- Forces & Display ---- */
 const forces = reactive<ForcesConfig>({ ...DEFAULT_FORCES, ...(savedSettings?.forces ?? {}) });
-const display = reactive<DisplayConfig>({ ...DEFAULT_DISPLAY, ...(savedSettings?.display ?? {}) });
+const display = reactive<DisplayConfig>(migrateDisplay(savedSettings?.display));
 
 /* ---- Engine ---- */
 const canvasHost = ref<HTMLElement | null>(null);
-const { liveStats, mount, setData, setForces, setDisplay, select, restoreNodes, search, fitView, zoomBy, replayGrowth, getSelectedNode } = useGraphEngine();
+// 选中状态必须落在响应式 ref 里：引擎内部的 selectedId 是普通字段，
+// 不接 onSelect 回调的话，点节点后任何依赖它的 computed 都不会重算（信息卡从不出现）
+const selectedNodeId = ref<string | null>(null);
+const { liveStats, mount, setData, setForces, setDisplay, select, restoreNodes, search, fitView, zoomBy, replayGrowth } = useGraphEngine({
+  onSelect: (id) => {
+    selectedNodeId.value = id;
+  },
+});
 
 /* ---- 数据 ---- */
 const EMPTY_GRAPH: GraphData = { nodes: [], edges: [] };
@@ -345,23 +386,97 @@ function toInput(n: any, deg: number, colorGroupsOn: boolean): GraphNodeInput {
   };
 }
 
-/* ---- 选中节点信息卡 ---- */
+/* ---- 选中节点：右侧预览抽屉（相关引用同款交互） ---- */
 const typeLabel: Record<string, string> = { diary: "日记", experience: "经验", knowledge: "知识", domain: "领域" };
 
 const selectedNode = computed(() => {
-  const info = getSelectedNode();
-  if (!info) return null;
-  // 从 library 补充 summary
-  let summary = info.summary;
-  if (!summary && info.refId) {
-    if (info.type === "diary") summary = library.diaryById(info.refId)?.summary;
-    else if (info.type === "knowledge") summary = library.knowledgeById(info.refId)?.summary;
-  }
-  return { ...info, summary };
+  const id = selectedNodeId.value;
+  if (!id) return null;
+  const node = graphData.value.nodes.find((item) => item.id === id);
+  if (!node) return null;
+  const degree = graphData.value.edges.reduce(
+    (count, edge) => count + (edge.source === id || edge.target === id ? 1 : 0),
+    0,
+  );
+  return { ...node, degree };
 });
 
+/** 摘要从 library 取（经验优先给结论）；domain 节点没有实体摘要 */
+const nodeSummary = computed(() => {
+  const node = selectedNode.value;
+  if (!node || node.type === "domain") return "";
+  if (node.type === "diary") return library.diaryById(node.refId)?.summary ?? "";
+  if (node.type === "experience") {
+    const experience = library.experienceById(node.refId);
+    return experience?.lesson || experience?.problem || "";
+  }
+  return library.knowledgeById(node.refId)?.summary ?? "";
+});
+
+/** 正文预览：抽屉打开后按需拉全量资产，graph 接口本身不带内容 */
+const nodeContent = ref("");
+const nodeDetailLoading = ref(false);
+
+watch(selectedNode, async (node) => {
+  nodeContent.value = "";
+  if (!node || node.type === "domain" || !node.refId) return;
+  nodeDetailLoading.value = true;
+  try {
+    if (node.type === "diary") {
+      const diary = await library.fetchDiary(node.refId);
+      nodeContent.value = diary?.content ?? "";
+    } else if (node.type === "experience") {
+      const experience = await library.fetchExperience(node.refId);
+      nodeContent.value = [experience?.problem, experience?.solution, experience?.lesson]
+        .filter(Boolean)
+        .join("\n\n");
+    } else if (node.type === "knowledge") {
+      const knowledge = await library.fetchKnowledgeItem(node.refId);
+      nodeContent.value = knowledge?.content ?? "";
+    }
+  } catch {
+    // 内容预览是增强信息，失败就只显示摘要，不弹错误
+  } finally {
+    nodeDetailLoading.value = false;
+  }
+});
+
+interface NeighborItem {
+  id: string;
+  label: string;
+  type: string;
+  rel: string;
+}
+
+/** 当前节点的全部邻接（用全量图，不受画布过滤影响），点击可在图内跳转 */
+const neighbors = computed<NeighborItem[]>(() => {
+  const node = selectedNode.value;
+  if (!node) return [];
+  const nodeById = new Map(graphData.value.nodes.map((item) => [item.id, item]));
+  const rows: NeighborItem[] = [];
+  for (const edge of graphData.value.edges) {
+    const neighborId = edge.source === node.id ? edge.target : edge.target === node.id ? edge.source : null;
+    if (!neighborId) continue;
+    const neighbor = nodeById.get(neighborId);
+    if (neighbor) {
+      rows.push({ id: neighbor.id, label: neighbor.label, type: neighbor.type, rel: edge.label });
+    }
+  }
+  return rows;
+});
+
+function selectNeighbor(item: NeighborItem) {
+  select(item.id);
+  selectedNodeId.value = item.id;
+}
+
+function closeDrawer() {
+  select(null);
+  selectedNodeId.value = null;
+}
+
 function openNode(n: { type: string; refId?: string }) {
-  if (!n.refId) return;
+  if (!n.refId || n.type === "domain") return;
   if (n.type === "diary") router.push(`/diaries/${n.refId}`);
   else if (n.type === "experience") router.push(`/experiences/${n.refId}`);
   else if (n.type === "knowledge") router.push(`/knowledge/${n.refId}`);
@@ -534,35 +649,223 @@ onMounted(async () => {
 
 .full-w { width: 100%; }
 
-/* ============ 选中节点信息卡 ============ */
-.node-card {
+/* ============ 选中节点预览抽屉（相关引用同款） ============ */
+.node-drawer {
   position: absolute;
   top: 12px;
-  right: 52px;
-  width: 260px;
-  padding: 14px 16px;
-  background: color-mix(in srgb, var(--paper) 92%, transparent);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  backdrop-filter: blur(14px);
-  z-index: 25;
+  right: 12px;
+  width: min(380px, 92vw);
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
+  z-index: 35;
+  animation: drawer-slide 0.18s ease-out;
 }
-.card-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+
+@keyframes drawer-slide {
+  from {
+    transform: translateX(16px);
+    opacity: 0.6;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 13px;
+}
+
+.ref-head-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ref-close {
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.ref-close:hover {
+  color: var(--ink);
+}
+
+/* 类型徽标（沿用原信息卡的低饱和配色） */
 .card-kind {
-  font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
-  padding: 2px 6px; border-radius: 3px; font-weight: 500;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-weight: 500;
+  flex: 0 0 auto;
 }
+
 .kind-diary { background: rgba(125,155,191,0.18); color: #a8c0d8; }
 .kind-experience { background: rgba(168,155,191,0.18); color: #c4b7d4; }
 .kind-knowledge { background: rgba(131,179,164,0.18); color: #a8d6c1; }
 .kind-domain { background: rgba(207,207,207,0.18); color: var(--ink); }
-.card-domain { font-size: 11px; font-family: var(--mono); }
-.card-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 6px; word-break: break-word; }
-.card-summary { font-size: 12px; color: var(--mute); margin-bottom: 8px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.card-meta { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; color: var(--mute); margin-bottom: 10px; }
-.card-meta b { font-family: var(--mono); color: var(--ink); font-weight: 500; }
-.card-actions { display: flex; gap: 6px; }
-.card-actions .btn.sm { flex: 1; }
+
+.card-domain {
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.drawer-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.7;
+}
+
+.drawer-loading {
+  margin: 0;
+}
+
+/* 正文预览：内嵌纸面块。不限行数，块内滚动看全文（完整内容也可走「查看详情」） */
+.drawer-content {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-1) transparent;
+}
+
+.drawer-content::-webkit-scrollbar {
+  width: 6px;
+}
+
+.drawer-content::-webkit-scrollbar-thumb {
+  background: var(--line-1);
+  border-radius: 3px;
+}
+
+.drawer-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.drawer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.drawer-meta b {
+  font-family: var(--mono);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.drawer-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.drawer-links-title {
+  font-size: 11px;
+  color: var(--mute);
+  letter-spacing: 0.04em;
+}
+
+/* 图内跳转行：关系标签 + 邻居标题，整行可点 */
+.link-card {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.link-card:hover {
+  border-color: var(--line-1);
+  background: var(--hover);
+}
+
+.link-rel {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--mute);
+  font-family: var(--mono);
+}
+
+.link-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-card:hover .link-label {
+  color: var(--ink);
+}
+
+.drawer-foot {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line-2);
+}
+
 .card-enter-active, .card-leave-active { transition: opacity 0.18s ease-out, transform 0.18s ease-out; }
-.card-enter-from, .card-leave-to { opacity: 0; transform: translateY(-6px); }
+.card-enter-from, .card-leave-to { opacity: 0; transform: translateX(16px); }
 </style>

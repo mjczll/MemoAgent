@@ -116,7 +116,7 @@ export class GraphEngine {
   private camAnimating = false;
 
   private forces: ForcesConfig = { center: 20, repulsion: 2000, attraction: 80, linkLength: 130 };
-  private display: DisplayConfig = { showLabels: true, textOpacity: 0.5, nodeScale: 1, linkWidth: 1 };
+  private display: DisplayConfig = { showLabels: true, textOpacity: 0.9, nodeScale: 1, linkWidth: 1 };
 
   private grabbing = false;
   private grabNode: SimNode | null = null;
@@ -351,7 +351,14 @@ export class GraphEngine {
 
       const t = new Text({
         text: n.label,
-        style: { fontSize: 11, fill: "#b8b8bc", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif", fontWeight: "500" },
+        style: {
+          fontSize: 11,
+          fill: "#d2d2d6",
+          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif",
+          fontWeight: "500",
+          // 深色晕圈：星点/连线条过的背景上也能保住文字对比度
+          dropShadow: { color: "#000000", blur: 4, distance: 0, alpha: 0.75 },
+        },
       });
       t.anchor.set(0.5, 0);
       t.alpha = this.display.textOpacity;
@@ -552,7 +559,7 @@ export class GraphEngine {
       let op = baseOp;
       let fw: "400" | "500" | "600" | "700" = "500";
       let fs = 11;
-      let col = "#b8b8bc";
+      let col = "#d2d2d6";
 
       // 拖拽中：拖拽节点标签高亮
       if (this.grabbing && this.grabNode) {
