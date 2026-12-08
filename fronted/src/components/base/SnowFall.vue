@@ -47,7 +47,9 @@ interface Flake {
   spark: boolean;
 }
 
-const COUNT = 52;
+/* 氛围压暗（Minimal Knowledge Archive 调优）：
+   星尘只负责空间感，不能和卡片抢注意力——数量、亮度、光晕、速度全线收敛 */
+const COUNT = 44;
 
 /* ---------------- 高质量确定性随机（Mulberry32） ---------------- */
 function mulberry32(seed: number) {
@@ -81,18 +83,18 @@ function buildFlakes(): Flake[] {
     }
     samples.push(left);
 
-    // 2) 大小：3-5px 为主，约 12% 是 6-8px 亮片
-    const big = rng() < 0.12;
-    const size = big ? 5 + Math.round(rng() * 3) : 2 + Math.round(rng() * 3);
+    // 2) 大小：2-5px 为主，约 7% 是 5-7px 亮片（原来 12%，亮片偏多）
+    const big = rng() < 0.05;
+    const size = big ? 5 + Math.round(rng() * 2) : 2 + Math.round(rng() * 3);
 
-    // 3) 持续时间：18 - 40s，大颗粒稍慢
-    const duration = big ? 22 + rng() * 18 : 18 + rng() * 22;
+    // 3) 持续时间：26 - 52s，运动放慢一档
+    const duration = big ? 30 + rng() * 22 : 26 + rng() * 26;
 
     // 4) 入场相位：用 duration 自己的负数倍（独立随机），让初始位置完全不同
     const phase = -(rng() * duration);
 
-    // 5) 透明度：0.55 - 0.95
-    const opacity = 0.55 + rng() * 0.4;
+    // 5) 透明度：0.34 - 0.70（整体比旧版压暗约 35%，不再抢卡片的注意力）
+    const opacity = 0.34 + rng() * 0.36;
 
     // 6) 漂移：-9 ~ 12 vw（更宽的随机范围）
     const drift = Math.round((rng() * 21 - 9) * 10) / 10;

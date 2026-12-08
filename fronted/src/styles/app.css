@@ -397,6 +397,10 @@ select {
   overflow-y: auto;
   /* 长代码块 / 长链接在窄屏下不许把页面撑出横向滚动，交给内部滚动区自行处理 */
   overflow-x: hidden;
+  /* 居中基准修正：经典滚动条占掉右侧 6px，会让 margin auto 居中的内容
+     整体左偏（右留白 = 左留白 + 滚动条宽）。两侧预留等宽 gutter，
+     保证内容相对「侧栏右侧主工作区」视觉居中，而非相对视口。 */
+  scrollbar-gutter: stable both-edges;
   position: relative;
   background: transparent;
   /* 主区占满整个 shell 宽度（不减去 rail 宽度，rail 是 absolute 浮在上面） */
@@ -1534,10 +1538,10 @@ select {
   pointer-events: none;
   border-radius: 50%;
   background: #ffffff;
-  /* 用阴影模拟光晕：双层 box-shadow 营造柔和发光 */
+  /* 用阴影模拟光晕：光晕强度已收敛，只保留极轻的一层（星尘是氛围不是主角） */
   box-shadow:
-    0 0 4px rgba(255, 255, 255, 0.6),
-    0 0 10px rgba(255, 255, 255, 0.25);
+    0 0 3px rgba(255, 255, 255, 0.35),
+    0 0 8px rgba(255, 255, 255, 0.14);
   animation-name: snowfall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
@@ -1552,12 +1556,12 @@ select {
   }
 }
 
-/* 偶尔有一颗略大的 "亮片"，质感层次 */
+/* 偶尔有一颗略大的 "亮片"，质感层次（光晕同步压暗） */
 .snowflake.spark {
   background: #ffffff;
   box-shadow:
-    0 0 6px rgba(255, 255, 255, 0.85),
-    0 0 18px rgba(255, 255, 255, 0.35);
+    0 0 4px rgba(255, 255, 255, 0.38),
+    0 0 9px rgba(255, 255, 255, 0.13);
 }
 
 @keyframes snowfall {

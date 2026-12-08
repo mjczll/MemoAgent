@@ -57,7 +57,7 @@ const routes: RouteRecordRaw[] = [
     path: "/experiences",
     name: "experiences",
     component: () => import("@/views/ExperiencesView.vue"),
-    meta: { title: "经验", crumb: "经验" },
+    meta: { title: "经验", crumb: "经验", width: "wide" },
   },
   {
     path: "/experiences/:id",
