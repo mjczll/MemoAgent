@@ -844,6 +844,8 @@ public class ConversationServiceImpl implements ConversationService {
         diaryRequest.setDate(draftDate(draft));
         diaryRequest.setOrigin(DiaryOrigins.REVIEW);
         diaryRequest.setTags(draft.getTags());
+        // 勾选的相关日记只建 diary—diary 关联；经验卡留在各自来源日记下
+        diaryRequest.setRelatedDiaryIds(request == null ? null : request.getRelatedDiaryIds());
         DiaryDetailVO diary = diaryService.create(diaryRequest);
 
         ExperienceCreateRequest experienceRequest = new ExperienceCreateRequest();
@@ -877,6 +879,8 @@ public class ConversationServiceImpl implements ConversationService {
         diaryRequest.setDate(draftDate(draft));
         diaryRequest.setOrigin(DiaryOrigins.INTERVIEW);
         diaryRequest.setTags(draft.getTags());
+        // 勾选的相关日记只建 diary—diary 关联；经验卡留在各自来源日记下
+        diaryRequest.setRelatedDiaryIds(request == null ? null : request.getRelatedDiaryIds());
         DiaryDetailVO diary = diaryService.create(diaryRequest);
 
         // 自动结构化提炼开关：四件套全空（用户关闭提炼时前端会显式传空串）→ 只落日记，不产经验卡
@@ -1106,6 +1110,10 @@ public class ConversationServiceImpl implements ConversationService {
                         .append(" #").append(hit.id()).append("｜").append(hit.title());
                 if (StringUtils.hasText(hit.excerpt())) {
                     prompt.append("｜").append(hit.excerpt());
+                }
+                // 扩展出来的关联日记不是向量直接命中，标明来源防止模型张冠李戴
+                if (StringUtils.hasText(hit.via())) {
+                    prompt.append("｜（").append(hit.via()).append("，与上面某条命中记录相关）");
                 }
                 prompt.append("\n");
                 order += 1;

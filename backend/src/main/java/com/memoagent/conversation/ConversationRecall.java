@@ -4,8 +4,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.memoagent.common.CurrentUser;
 import com.memoagent.common.Texts;
 import com.memoagent.entity.Diary;
+import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.Experience;
 import com.memoagent.entity.Knowledge;
+import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryMapper;
 import com.memoagent.mapper.ExperienceMapper;
 import com.memoagent.mapper.KnowledgeMapper;
@@ -20,8 +22,10 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Slf4j
@@ -52,6 +56,7 @@ public class ConversationRecall {
     private static final int RECALL_EXCERPT_MAX = 240;
 
     private final DiaryMapper diaryMapper;
+    private final DiaryDiaryMapper diaryDiaryMapper;
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
     private final SemanticSearchService semanticSearchService;
@@ -66,8 +71,16 @@ public class ConversationRecall {
      * 向量库没开、模型不可用或检索抛异常时退回关键词实现，保证采访联想不空白；
      * 这是故障兜底，不是 Hybrid Search（混合检索是文档第 15 节的后置项）。
      */
+    /**
+     * 给模型当候选的召回：语义命中后按 diary_diary 扩展关联日记。
+     * 扩展让模型一次拿到「种子日记 + 与它相关的日记」，减少 searchAssets 的检索轮次；
+     * 配额收紧（每种 2 条、总量 4 条）防止把上下文撑爆。只读关系表，不写任何关系。
+     * <p>
+     * 草稿页给人勾选的面板走 {@link #find(String, double)}（RELATED_MIN_SCORE），不扩展：
+     * 弱相关的关联日记只会变成勾选噪音。
+     */
     public List<RecallHit> find(String text) {
-        return find(text, RECALL_MIN_SCORE);
+        return expandRelatedDiaries(find(text, RECALL_MIN_SCORE));
     }
 
     /**
@@ -96,6 +109,80 @@ public class ConversationRecall {
             log.warn("语义召回失败，改用关键词兜底", exception);
             return findByKeywords(text);
         }
+    }
+
+    /** 关联日记扩展的配额：每个种子日记最多带 2 条，全部种子合计最多 4 条。 */
+    private static final int EXPAND_PER_SEED = 2;
+    private static final int EXPAND_MAX_TOTAL = 4;
+    private static final String VIA_RELATED_DIARY = "关联日记";
+
+    /**
+     * 按 diary_diary 把命中日记的关联日记追加进候选：排种子之后、带 via 标记、score 为 null。
+     * 双向都算邻居（A 关联 B，从 B 也能扩到 A）；已在候选里的日记不重复出现。
+     */
+    private List<RecallHit> expandRelatedDiaries(List<RecallHit> hits) {
+        if (hits.isEmpty()) {
+            return hits;
+        }
+        Set<Long> seedIds = new LinkedHashSet<>();
+        Set<Long> known = new LinkedHashSet<>();
+        for (RecallHit hit : hits) {
+            if ("diary".equals(hit.type()) && hit.id() != null) {
+                seedIds.add(hit.id());
+                known.add(hit.id());
+            }
+        }
+        if (seedIds.isEmpty()) {
+            return hits;
+        }
+        List<DiaryDiary> links = diaryDiaryMapper.selectList(Wrappers.<DiaryDiary>lambdaQuery()
+                .in(DiaryDiary::getDiaryId, seedIds)
+                .or()
+                .in(DiaryDiary::getRelatedDiaryId, seedIds));
+
+        Map<Long, LinkedHashSet<Long>> neighborsBySeed = new LinkedHashMap<>();
+        for (DiaryDiary link : links) {
+            boolean forward = seedIds.contains(link.getDiaryId());
+            Long seed = forward ? link.getDiaryId() : link.getRelatedDiaryId();
+            Long neighbor = forward ? link.getRelatedDiaryId() : link.getDiaryId();
+            if (neighbor == null || known.contains(neighbor)) {
+                continue;
+            }
+            LinkedHashSet<Long> bucket = neighborsBySeed.computeIfAbsent(seed, key -> new LinkedHashSet<>());
+            if (bucket.size() < EXPAND_PER_SEED) {
+                bucket.add(neighbor);
+                known.add(neighbor);
+            }
+        }
+
+        List<Long> expanded = new ArrayList<>();
+        for (LinkedHashSet<Long> bucket : neighborsBySeed.values()) {
+            for (Long neighbor : bucket) {
+                if (expanded.size() >= EXPAND_MAX_TOTAL) {
+                    break;
+                }
+                expanded.add(neighbor);
+            }
+            if (expanded.size() >= EXPAND_MAX_TOTAL) {
+                break;
+            }
+        }
+        if (expanded.isEmpty()) {
+            return hits;
+        }
+
+        List<Diary> diaries = diaryMapper.selectList(Wrappers.<Diary>lambdaQuery()
+                .eq(Diary::getUserId, CurrentUser.id())
+                .in(Diary::getId, expanded)
+                .orderByDesc(Diary::getId));
+        List<RecallHit> result = new ArrayList<>(hits);
+        for (Diary diary : diaries) {
+            String brief = Texts.truncate(
+                    StringUtils.hasText(diary.getSummary()) ? diary.getSummary() : diary.getTitle(),
+                    RECALL_EXCERPT_MAX);
+            result.add(new RecallHit("diary", diary.getId(), diary.getTitle(), brief, brief, null, VIA_RELATED_DIARY));
+        }
+        return result;
     }
 
     /** 关键词兜底：仍按阶段 3 的要求把词拆开搜，不把整句话当一个 LIKE。 */

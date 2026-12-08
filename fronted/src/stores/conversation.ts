@@ -343,6 +343,7 @@ export const useConversationStore = defineStore("conversation", {
       lesson?: string;
       knowledgeIds?: number[];
       experienceIds?: number[];
+      relatedDiaryIds?: number[];
     }): Promise<CommitResult> {
       if (!this.current) {
         throw new Error("没有正在进行的对话");

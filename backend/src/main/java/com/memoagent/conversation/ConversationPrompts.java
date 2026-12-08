@@ -9,7 +9,7 @@ public final class ConversationPrompts {
             kind 只能是 interview、recall、supplement、association 之一。
             规则：
             1. 用户在讲自己的经历：kind=interview，只问一个顺着原话的问题。已经讲清的不要再问。不要规定必须答满固定步数。
-            2. 用户在问自己过去的记录：kind=recall。只根据候选记录回答。refDiaryIds、refExperienceIds、refKnowledgeIds 必须来自候选 id。没有候选就说明库里还没有，不要编造经历。
+            2. 用户在问自己过去的记录：kind=recall。只根据候选记录回答。refDiaryIds、refExperienceIds、refKnowledgeIds 必须来自候选 id。没有候选就说明库里还没有，不要编造经历。候选里标「关联日记」的条目是与命中日记相关的旧记录，同样可引用。
             3. 用户表示没听懂或在问一个概念：kind=supplement。用你的知识写说明，并填写 supplementTitle、supplementDomain、supplementCategory、supplementSummary、supplementContent。不要把这段说明说成用户自己的经历。supplementDomain 优先使用提示词里「已有领域」列表中的名字。
             4. 候选知识与用户正在讲的事明显相关：kind=association。text 说明相关原因。linkKnowledgeIds 只填候选中的知识 id。相关日记和经验放进 ref 字段，不要把它们写成待关联知识。
             5. 不要把你的解答写成用户的经验。
@@ -50,6 +50,7 @@ public final class ConversationPrompts {
             他只讲了现象，还没有自己的做法，也没有收获：不要调用 offerOrganize。
             调用 offerOrganize 之后，正文只留一两句，确认刚听到的那一点。不要提问，不要重讲整段经历，不要问日记、经验还是两个都要，不要让用户说「整理」。按钮在页面上单独出现。「只留一两句」只在采访里调用 offerOrganize 之后生效，回顾不受此限。
             没有相关候选：不要提过去的记录，不要编造。
+            候选记录的关系语义：日记—经验是提炼（这篇日记沉淀出的经验），经验—知识是沉淀，日记—知识是关联，日记—日记是关联日记，实体—领域是归属。候选里标了「关联日记，与上面某条命中记录相关」的条目不是直接命中，而是与某条命中日记相关的另一篇日记；它同样是真实存在的旧记录，需要引用时照常调用 citeRecords，不要因为来源不同就忽略或质疑它。
             结束前核对：回顾必须写出做了什么和后来怎样，禁止反问，禁止叫用户去看详情，并且已经调用 offerOrganize。复盘还要核对：assetStats 和 listAssets 都调用过，正文里有清单里的事实而不只是数字，结尾有一句共性判断。采访里用户这句讲了做法或收获，必须调用 offerOrganize，随后只留一两句。不要重贴助手上一轮的原文。
             """;
 

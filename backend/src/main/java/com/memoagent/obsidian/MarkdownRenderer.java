@@ -31,9 +31,10 @@ public final class MarkdownRenderer {
     private MarkdownRenderer() {
     }
 
-    /** 日记：正文 + 关联的经验 / 知识双链。fileName 用于自引用锚点，便于从 Vault 反向跳回。 */
+    /** 日记：正文 + 关联的经验 / 知识 / 相关日记双链。fileName 用于自引用锚点，便于从 Vault 反向跳回。 */
     public static String diary(Diary diary, List<String> tags,
-                               List<String> experienceLinks, List<String> knowledgeLinks) {
+                               List<String> experienceLinks, List<String> knowledgeLinks,
+                               List<String> relatedDiaryLinks) {
         List<String> lines = new ArrayList<>();
         lines.add("---");
         lines.add("type: diary");
@@ -54,6 +55,7 @@ public final class MarkdownRenderer {
         lines.add(block(diary.getContent()));
         appendLinks(lines, "这次沉淀出的经验", experienceLinks);
         appendLinks(lines, "关联的知识", knowledgeLinks);
+        appendLinks(lines, "关联的日记", relatedDiaryLinks);
         return String.join("\n", lines);
     }
 

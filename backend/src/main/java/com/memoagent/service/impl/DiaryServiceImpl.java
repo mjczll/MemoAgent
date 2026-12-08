@@ -275,11 +275,13 @@ public class DiaryServiceImpl implements DiaryService {
     }
 
     /**
-     * 全量替换日记—经验关联。id 只接受当前用户自己的经验，越权/不存在的 id 静默过滤，
+     * 全量替换日记—经验关联。id 只接受当前用户自己的经验，越权/不存在的 id 静默过滤；
+     * 设计约束：经验只归属它的来源日记（experience.diaryId），不允许跨日记挂载——
+     * 日记之间走 diary_diary「关联日记」，否则图谱会出现两个日记共连同一张经验卡。
      * 与草稿提交链路的行为保持一致：提交列表即最终关联集合。
      */
     private List<Long> replaceExperiences(Long diaryId, List<Long> rawIds) {
-        List<Long> ids = ownedExperienceIds(rawIds);
+        List<Long> ids = ownedExperienceIds(diaryId, rawIds);
         diaryExperienceMapper.delete(Wrappers.<DiaryExperience>lambdaQuery().eq(DiaryExperience::getDiaryId, diaryId));
         for (Long experienceId : ids) {
             DiaryExperience relation = new DiaryExperience();
@@ -329,7 +331,7 @@ public class DiaryServiceImpl implements DiaryService {
         return ids;
     }
 
-    private List<Long> ownedExperienceIds(List<Long> rawIds) {
+    private List<Long> ownedExperienceIds(Long diaryId, List<Long> rawIds) {
         if (rawIds == null || rawIds.isEmpty()) {
             return List.of();
         }
@@ -337,9 +339,11 @@ public class DiaryServiceImpl implements DiaryService {
         if (distinct.isEmpty()) {
             return List.of();
         }
+        // 只接受来源就是本日记（或尚无来源）的经验；勾别的日记的经验卡在这里被静默过滤
         return experienceMapper.selectList(Wrappers.<Experience>lambdaQuery()
                         .eq(Experience::getUserId, CurrentUser.id())
-                        .in(Experience::getId, distinct))
+                        .in(Experience::getId, distinct)
+                        .and(w -> w.eq(Experience::getDiaryId, diaryId).or().isNull(Experience::getDiaryId)))
                 .stream().map(Experience::getId).toList();
     }
 

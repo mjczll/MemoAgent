@@ -67,6 +67,8 @@ export interface RecallHit {
   summary?: string;
   /** 余弦相似度 0~1；关键词兜底时为 null，不展示匹配度 */
   score?: number | null;
+  /** 候选来源：null=直接命中；「关联日记」=按 diary_diary 从命中日记扩展的邻居 */
+  via?: string | null;
 }
 
 export interface ConversationDetail {
@@ -434,6 +436,7 @@ export function commitConversation(
     lesson?: string;
     knowledgeIds?: number[];
     experienceIds?: number[];
+    relatedDiaryIds?: number[];
   },
 ): Promise<CommitResult> {
   return request<CommitResult>(`/api/conversations/${id}/commit`, {

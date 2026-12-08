@@ -3,6 +3,7 @@ package com.memoagent.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.memoagent.common.CurrentUser;
 import com.memoagent.entity.Diary;
+import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
@@ -14,6 +15,7 @@ import com.memoagent.entity.KnowledgeRelated;
 import com.memoagent.entity.KnowledgeTag;
 import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
+import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
 import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
@@ -88,6 +90,7 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
     private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeRelatedMapper knowledgeRelatedMapper;
+    private final DiaryDiaryMapper diaryDiaryMapper;
 
     @Override
     public ObsidianPreviewVO preview() {
@@ -157,6 +160,18 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
                         Wrappers.<KnowledgeRelated>lambdaQuery()
                                 .in(KnowledgeRelated::getKnowledgeId, knowledgeIds)),
                 KnowledgeRelated::getKnowledgeId, KnowledgeRelated::getRelatedId);
+        // 日记—日记关联双向成链：A 关联 B，两边笔记都互相链接
+        Map<Long, List<Long>> diaryRelated = new LinkedHashMap<>();
+        if (!diaryIds.isEmpty()) {
+            for (DiaryDiary link : diaryDiaryMapper.selectList(
+                    Wrappers.<DiaryDiary>lambdaQuery())) {
+                if (!diaryIds.contains(link.getDiaryId()) || !diaryIds.contains(link.getRelatedDiaryId())) {
+                    continue;
+                }
+                diaryRelated.computeIfAbsent(link.getDiaryId(), key -> new ArrayList<>()).add(link.getRelatedDiaryId());
+                diaryRelated.computeIfAbsent(link.getRelatedDiaryId(), key -> new ArrayList<>()).add(link.getDiaryId());
+            }
+        }
 
         // 第一步：先定文件名。双链必须写目标笔记的文件名，所以渲染前得先有完整映射。
         // 全局去重（跨目录也算），因为 Obsidian 的 [[...]] 是全库范围解析，同名笔记会歧义。
@@ -187,7 +202,8 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
             String content = MarkdownRenderer.diary(diary,
                     diaryTags.get(diary.getId()),
                     links(diaryExperiences.get(diary.getId()), experienceNames),
-                    links(diaryKnowledge.get(diary.getId()), knowledgeNames));
+                    links(diaryKnowledge.get(diary.getId()), knowledgeNames),
+                    links(diaryRelated.get(diary.getId()), diaryNames));
             notes.add(note(ROOT + "/Diary/" + diaryNames.get(diary.getId()) + ".md", content, "diary", diary.getId()));
         }
         for (Experience experience : experiences) {

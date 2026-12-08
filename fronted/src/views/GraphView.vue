@@ -160,6 +160,7 @@
         v-if="selectedNode"
         ref="drawerEl"
         class="node-drawer"
+        :class="{ 'settings-shift': settingsOpen }"
         tabindex="-1"
         :aria-label="`节点预览：${selectedNode.label}`"
       >
@@ -376,6 +377,7 @@ const edgeRelationTypes = computed(() => {
   const labelMap: Record<string, string> = {
     提炼: "提炼（日记→经验）", 沉淀: "沉淀（经验→知识）",
     关联: "关联（日记→知识）", 相关: "相关（知识↔知识）", 归属: "归属（实体→领域）",
+    关联日记: "关联日记（日记↔日记）",
   };
   return Object.entries(counts).map(([value, count]) => ({ value, label: labelMap[value] ?? value, count })).sort((a, b) => b.count - a.count);
 });
@@ -1076,14 +1078,20 @@ html[data-theme="light"] .node-drawer {
 .card-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
 .card-enter-from, .card-leave-to { opacity: 0; transform: translateX(12px); }
 
+/* 设置面板打开时抽屉左移让位（面板宽 300 + 右边距 12 + 间隙 12），避免重叠 */
+.node-drawer { transition: right 0.2s ease-out; }
+.node-drawer.settings-shift { right: 324px; }
+
 @media (max-width: 640px) {
   .node-drawer {
     width: min(92vw, 420px);
   }
+  /* 窄屏放不下「抽屉 + 设置面板」并排，抽屉回到底部全宽（保持原有布局） */
+  .node-drawer.settings-shift { right: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .node-drawer { animation: none; }
+  .node-drawer { animation: none; transition: none; }
   .card-enter-active, .card-leave-active,
   .swap-enter-active, .swap-leave-active,
   .link-card, .link-card:hover .link-arrow, .link-arrow { transition: none; }

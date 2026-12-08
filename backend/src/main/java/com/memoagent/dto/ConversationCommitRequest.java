@@ -31,6 +31,9 @@ public class ConversationCommitRequest {
 
     private List<Long> experienceIds;
 
+    /** 用户在草稿页勾选的相关日记：只建 diary—diary 关联，不再挂载其经验卡。 */
+    private List<Long> relatedDiaryIds;
+
     /** 用户在草稿页勾选的知识候选，未勾选的不回传。 */
     private List<KnowledgeDraftRequest> knowledgeDrafts;
 }

@@ -196,7 +196,9 @@
               @mouseenter="showPreview(item)"
               @mouseleave="hidePreview(item)"
             >
+              <!-- 经验只归属来源日记，不提供跨日记勾选 -->
               <input
+                v-if="item.type !== 'experience'"
                 v-model="selectedRelated[relationKey(item)]"
                 type="checkbox"
                 :disabled="item.type === 'knowledge' && !autoExtract"
@@ -438,8 +440,8 @@ watch(
     for (const item of items) {
       const key = relationKey(item);
       if (next[key] === undefined) {
-        // 关掉提炼时没有经验载体，知识项默认不勾（勾了也存不进去），日记/经验照常默认勾选
-        next[key] = item.type !== "knowledge" || autoExtract.value;
+        // 经验不可勾（只归属来源日记）；关掉提炼时知识项没有经验载体，默认不勾
+        next[key] = item.type !== "experience" && (item.type !== "knowledge" || autoExtract.value);
       }
     }
     selectedRelated.value = next;
@@ -523,7 +525,8 @@ function togglePreview(item: RecallHit) {
 function setAllRelated(value: boolean) {
   const next = { ...selectedRelated.value };
   for (const item of related.value) {
-    // 提炼关闭时知识项没有载体，全选也不越权
+    // 经验不可勾；提炼关闭时知识项没有载体，全选也不越权
+    if (item.type === "experience") continue;
     if (item.type === "knowledge" && !autoExtract.value) continue;
     next[relationKey(item)] = value;
   }
@@ -710,17 +713,14 @@ async function save() {
   saveFailed.value = false;
   const knowledgeIds: number[] = [];
   const experienceIds: number[] = [];
+  const relatedDiaryIds: number[] = [];
   for (const item of related.value) {
     if (!selectedRelated.value[relationKey(item)]) continue;
     // 提炼关闭时没有经验卡承接知识关联，即便勾选状态残留也不提交
     if (item.type === "knowledge" && !autoExtract.value) continue;
     if (item.type === "knowledge") knowledgeIds.push(item.id);
-    if (item.type === "experience") experienceIds.push(item.id);
-    if (item.type === "diary") {
-      library.experiences
-        .filter((experience) => experience.diaryId === String(item.id))
-        .forEach((experience) => experienceIds.push(Number(experience.id)));
-    }
+    // 经验不跨日记挂载（experienceIds 恒为空，仅占位供 commit 载荷使用）
+    if (item.type === "diary") relatedDiaryIds.push(item.id);
   }
   try {
     const created = await store.commit({
@@ -736,6 +736,7 @@ async function save() {
       lesson: autoExtract.value ? target.lesson : "",
       knowledgeIds,
       experienceIds,
+      relatedDiaryIds,
     });
     await library.hydrate();
     if (created.diaryId) {

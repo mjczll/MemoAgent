@@ -628,12 +628,19 @@ export class GraphEngine {
     this.sim.alphaTarget(0.1);
     this.updateCursor();
 
+    const startX = e.clientX ?? 0;
+    const startY = e.clientY ?? 0;
+    let dragged = false; // 超过阈值的位移视为拖动，收尾不触发选中（不弹预览抽屉）
+
     const onMove = (ev: PointerEvent) => {
       if (!this.grabbing || !this.grabNode) return;
       const pt = this.screenToWorld(ev.clientX, ev.clientY);
       this.grabNode.fx = pt.x;
       this.grabNode.fy = pt.y;
       this.sim.tick();
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (dx * dx + dy * dy > 25) dragged = true; // 位移 > 5px
     };
 
     const onUp = () => {
@@ -646,8 +653,11 @@ export class GraphEngine {
       this.pixiNodes.forEach((g) => { g.eventMode = "static"; });
       this.sim.alphaTarget(0);
       this.updateCursor();
-      this.events.onSelect(n.id);
-      this.selectedId = n.id;
+      if (!dragged) {
+        // 纯点击才选中；拖动节点的松手不算点击
+        this.events.onSelect(n.id);
+        this.selectedId = n.id;
+      }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };

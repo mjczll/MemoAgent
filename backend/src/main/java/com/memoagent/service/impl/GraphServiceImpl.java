@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.memoagent.entity.Diary;
+import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
@@ -23,6 +24,7 @@ import com.memoagent.entity.Knowledge;
 import com.memoagent.entity.KnowledgeRelated;
 import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
+import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
 import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
@@ -63,6 +65,7 @@ public class GraphServiceImpl implements GraphService {
     private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeRelatedMapper knowledgeRelatedMapper;
+    private final DiaryDiaryMapper diaryDiaryMapper;
     private final DiaryTagMapper diaryTagMapper;
     private final TagMapper tagMapper;
 
@@ -166,6 +169,8 @@ public class GraphServiceImpl implements GraphService {
                 Wrappers.<ExperienceKnowledge>lambdaQuery());
         List<KnowledgeRelated> knowledgeRelateds = knowledgeRelatedMapper.selectList(
                 Wrappers.<KnowledgeRelated>lambdaQuery());
+        List<DiaryDiary> diaryDiaries = diaryDiaryMapper.selectList(
+                Wrappers.<DiaryDiary>lambdaQuery());
 
         // 日记领域 = 首个标签名（无标签记「未分类」）
         Map<Long, String> domainByDiary = diaryDomainByFirstTag(diaries);
@@ -289,6 +294,12 @@ public class GraphServiceImpl implements GraphService {
         // 知识 ↔ 知识：相关
         for (KnowledgeRelated link : knowledgeRelateds) {
             addEdge(edgeByKey, nodeIds, "knowledge:" + link.getKnowledgeId(), "knowledge:" + link.getRelatedId(), "相关");
+        }
+
+        // 日记 ↔ 日记：关联日记（diary_diary 有向存储，图上按无向画）
+        for (DiaryDiary link : diaryDiaries) {
+            addEdge(edgeByKey, nodeIds, "diary:" + link.getDiaryId(), "diary:" + link.getRelatedDiaryId(), "关联日记");
+            addEdge(edgeByKey, nodeIds, "diary:" + link.getRelatedDiaryId(), "diary:" + link.getDiaryId(), "关联日记");
         }
 
         // 实体 → 领域：归属（只挂经验与知识，与旧版一致）
