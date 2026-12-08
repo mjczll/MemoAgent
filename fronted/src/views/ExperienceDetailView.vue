@@ -1,6 +1,6 @@
 <template>
   <div v-if="item" class="fade-in">
-    <span class="crumb" @click="router.push('/experiences')">← 返回经验列表</span>
+    <span class="crumb" @click="goBack">← 返回</span>
 
     <div class="detail-head">
       <div class="row between wrap">
@@ -96,6 +96,7 @@ import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
 import StackPath from "@/components/base/StackPath.vue";
 import TagRow from "@/components/base/TagRow.vue";
+import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 
@@ -103,6 +104,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const ui = useUiStore();
+const goBack = useGoBack("/experiences");
 
 const itemId = computed(() => String(route.params.id ?? ""));
 const item = computed(() => library.experienceById(itemId.value));

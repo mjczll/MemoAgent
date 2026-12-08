@@ -1,6 +1,6 @@
 <template>
   <div ref="rootEl" class="fade-in draft-page">
-    <span class="crumb" @click="router.back()">← 返回</span>
+    <span class="crumb" @click="goBack">← 返回</span>
 
     <!-- 页头：内容标题才是主标题，「写日记/编辑日记」降级为来源标识 -->
     <header class="draft-head">
@@ -262,6 +262,7 @@ import { createExperience } from "@/api/experience";
 import { semanticSearch, type HitKind } from "@/api/search";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import { todayISO } from "@/lib/format";
+import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 
@@ -269,6 +270,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const ui = useUiStore();
+const goBack = useGoBack("/diaries");
 
 interface OrganizedExperience extends ExperienceCandidate {
   keep: boolean;

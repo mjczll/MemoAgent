@@ -1,6 +1,6 @@
 <template>
   <div v-if="item" class="fade-in">
-    <span class="crumb" @click="router.push('/knowledge')">← 返回知识库</span>
+    <span class="crumb" @click="goBack">← 返回</span>
 
     <div class="detail-head">
       <div class="row between wrap">
@@ -196,6 +196,7 @@ import TagRow from "@/components/base/TagRow.vue";
 import { errorMessage } from "@/api/http";
 import { collectDomains, normalizeDomain } from "@/lib/domain";
 import { relative } from "@/lib/format";
+import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 import type { Mastery } from "@/types";
@@ -204,6 +205,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const ui = useUiStore();
+const goBack = useGoBack("/knowledge");
 
 const MASTERIES: Mastery[] = ["已掌握", "部分掌握", "待补充"];
 

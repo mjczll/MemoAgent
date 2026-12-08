@@ -4,7 +4,7 @@
   </div>
 
   <div v-else-if="diary" class="fade-in">
-    <span class="crumb" @click="router.push('/diaries')">← 返回日记列表</span>
+    <span class="crumb" @click="goBack">← 返回</span>
 
     <div class="detail-head">
       <div class="row between wrap">
@@ -217,6 +217,7 @@ import ModalDialog from "@/components/base/ModalDialog.vue";
 import TagRow from "@/components/base/TagRow.vue";
 import { relative } from "@/lib/format";
 import { extractWikiLinks } from "@/lib/markdown";
+import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 import type { Diary } from "@/types";
@@ -225,6 +226,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const ui = useUiStore();
+const goBack = useGoBack("/diaries");
 
 interface OrganizedExperience extends ExperienceCandidate {
   keep: boolean;
