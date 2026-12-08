@@ -113,6 +113,9 @@ export class GraphEngine {
 
   private cam = { x: 0, y: 0, zoom: 1 };
   private camTarget = { x: 0, y: 0, zoom: 1 };
+  /** 上一次容器尺寸：resize 时用来把相机中心平移半个增量，保持内容居中 */
+  private lastW = 0;
+  private lastH = 0;
   private camAnimating = false;
 
   private forces: ForcesConfig = { center: 20, repulsion: 2000, attraction: 80, linkLength: 130 };
@@ -186,6 +189,8 @@ export class GraphEngine {
     this.cam.y = h / 2;
     this.camTarget.x = w / 2;
     this.camTarget.y = h / 2;
+    this.lastW = w;
+    this.lastH = h;
     this.world.position.set(this.cam.x, this.cam.y);
     this.world.scale.set(this.cam.zoom);
 
@@ -822,6 +827,10 @@ export class GraphEngine {
     c.addEventListener("dblclick", () => this.fitView());
 
     c.addEventListener("wheel", (e: WheelEvent) => {
+      // Ctrl/⌘+滚轮是浏览器页面缩放的标准手势，必须放行给浏览器——
+      // 否则用户在画布上「缩放页面」时页面不缩放、图谱却在自己缩放，
+      // 反复放大还会顶到 zoomBy 的上限造成「放大没反应」的假象
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       const rect = c.getBoundingClientRect();
       const cx = e.clientX - rect.left;
@@ -861,16 +870,30 @@ export class GraphEngine {
 
     c.addEventListener("touchend", () => { this.panning = false; this.lastPinchDist = 0; });
 
-    // Resize
+    // Resize：容器尺寸变化与浏览器缩放（Ctrl+滚轮 / 系统缩放，devicePixelRatio 变化）都跟随自适应
     const ro = new ResizeObserver(() => {
       if (this.destroyed) return;
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w > 0 && h > 0) {
-        this.app.renderer.resize(w, h);
+        // 浏览器缩放会改变 devicePixelRatio：初始化时只捕获了一次，不更新会导致画布发虚/内容被裁切
         const dpr = window.devicePixelRatio || 1;
+        if (this.app.renderer.resolution !== dpr) {
+          this.app.renderer.resolution = dpr;
+        }
+        this.app.renderer.resize(w, h);
         this.edgeCanvas.width = w * dpr;
         this.edgeCanvas.height = h * dpr;
+
+        // 相机中心跟随容器尺寸：平移半个增量，图谱始终保持在可视区中央（cam 平滑跟随 camTarget）
+        const dx = (w - this.lastW) / 2;
+        const dy = (h - this.lastH) / 2;
+        this.camTarget.x += dx;
+        this.camTarget.y += dy;
+        this.cam.x += dx;
+        this.cam.y += dy;
+        this.lastW = w;
+        this.lastH = h;
       }
     });
     ro.observe(el);

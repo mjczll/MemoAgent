@@ -4,7 +4,7 @@
       <div class="grow">
         <h1 class="h1">搜索</h1>
         <p class="lede" style="margin-bottom: 0">
-          一次搜索，同时翻你的日记、经验、知识条目与探索卡片。
+          一次搜索，同时翻你的日记、经验与知识条目。
         </p>
       </div>
     </div>
@@ -32,10 +32,6 @@
     </div>
 
     <template v-else-if="submitted">
-      <div class="small faint" style="margin-bottom: 10px">
-        「{{ submitted }}」共命中 {{ total }} 条<span v-if="loading"> · 检索中…</span>
-      </div>
-      <p v-if="notice" class="small faint" style="margin-bottom: 10px">{{ notice }}</p>
       <p v-if="searchError" class="small faint" style="margin-bottom: 10px">搜索失败：{{ searchError }}</p>
 
       <div class="panel">
@@ -74,14 +70,6 @@
           hint="换一个更具体的技术词试试，比如「分布式锁」「Tool Calling」。"
         />
       </div>
-
-      <div class="panel" style="margin-top: 12px">
-        <div class="panel-head"><b>换个入口</b></div>
-        <div class="panel-body small stack" style="gap: 8px">
-          <button class="btn sm block" @click="askInConversation">在对话里接着问</button>
-          <button class="btn sm block" @click="router.push('/graph')">去关系图谱看关联</button>
-        </div>
-      </div>
     </template>
   </div>
 </template>
@@ -92,7 +80,7 @@ import { useRoute, useRouter } from "vue-router";
 import EmptyState from "@/components/base/EmptyState.vue";
 import PromptChips from "@/components/base/PromptChips.vue";
 import { errorMessage } from "@/api/http";
-import { semanticSearch, type SearchHit } from "@/api/search";
+import { keywordSearch, type SearchHit } from "@/api/search";
 
 const route = useRoute();
 const router = useRouter();
@@ -129,7 +117,6 @@ const KIND_META: Record<string, { label: string; color: string }> = {
 
 const hits = ref<SearchHit[]>([]);
 const submitted = ref("");
-const notice = ref("");
 const loading = ref(false);
 const searchError = ref("");
 let latestRequest = 0;
@@ -138,7 +125,6 @@ async function runSearch(q: string) {
   const value = q.trim();
   const current = ++latestRequest;
   submitted.value = value;
-  notice.value = "";
   searchError.value = "";
   if (!value) {
     hits.value = [];
@@ -146,12 +132,9 @@ async function runSearch(q: string) {
   }
   loading.value = true;
   try {
-    const result = await semanticSearch(value, undefined, 30);
+    const result = await keywordSearch(value, 30);
     if (current !== latestRequest) return;
     hits.value = result.hits ?? [];
-    if (!result.available) {
-      notice.value = result.notice || "语义检索暂不可用，请确认向量库已启用";
-    }
   } catch (error) {
     if (current !== latestRequest) return;
     hits.value = [];
@@ -171,7 +154,7 @@ const groups = computed(() =>
       .map((hit) => ({
         id: hit.id,
         title: hit.title,
-        reason: `相似度 ${hit.score.toFixed(2)} · ${hit.excerpt || "语义相关"}`,
+        reason: hit.reason || hit.excerpt || "命中",
         to:
           kind === "diary"
             ? `/diaries/${hit.id}`
@@ -209,7 +192,6 @@ function clear() {
   keyword.value = "";
   submitted.value = "";
   hits.value = [];
-  notice.value = "";
   searchError.value = "";
   router.replace({ path: "/search" });
 }
@@ -217,10 +199,4 @@ function clear() {
 onMounted(() => {
   void runSearch(keyword.value);
 });
-
-function askInConversation() {
-  const q = keyword.value.trim();
-  if (!q) return;
-  router.push({ path: "/", query: { opening: q } });
-}
 </script>
