@@ -13,7 +13,7 @@
 -- 当前包含 20 张表：
 --   内容资产  diary / experience / knowledge / diary_candidate
 --   标签关系  tag / diary_tag / experience_tag / knowledge_tag
---   资产关联  diary_experience / experience_knowledge / diary_knowledge / knowledge_related
+--   资产关联  diary_experience / experience_knowledge / diary_knowledge / knowledge_related / diary_diary
 --   对话      conversation / conversation_message
 --   异步任务  vector_task
 --   个人偏好  profile
@@ -137,6 +137,16 @@ CREATE TABLE IF NOT EXISTS diary_knowledge (
     PRIMARY KEY (id),
     UNIQUE KEY uk_diary_know (diary_id, knowledge_id),
     KEY idx_dk_know (knowledge_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 日记—日记关联（有向：diary_id 的详情页展示 related_diary_id；勾旧日记同时挂其经验卡）
+CREATE TABLE IF NOT EXISTS diary_diary (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    diary_id BIGINT NOT NULL,
+    related_diary_id BIGINT NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_diary_related (diary_id, related_diary_id),
+    KEY idx_dd_related (related_diary_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS conversation (

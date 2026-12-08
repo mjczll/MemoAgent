@@ -11,6 +11,7 @@ import com.memoagent.dto.DiaryCreateRequest;
 import com.memoagent.dto.DiaryQuery;
 import com.memoagent.dto.DiaryUpdateRequest;
 import com.memoagent.entity.Diary;
+import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
@@ -18,6 +19,7 @@ import com.memoagent.entity.Experience;
 import com.memoagent.entity.Knowledge;
 import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
+import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
 import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
@@ -61,6 +63,7 @@ public class DiaryServiceImpl implements DiaryService {
     private final DiaryTagMapper diaryTagMapper;
     private final DiaryExperienceMapper diaryExperienceMapper;
     private final DiaryKnowledgeMapper diaryKnowledgeMapper;
+    private final DiaryDiaryMapper diaryDiaryMapper;
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
     private final ApplicationEventPublisher eventPublisher;
@@ -84,6 +87,7 @@ public class DiaryServiceImpl implements DiaryService {
         List<String> tags = replaceTags(diary.getId(), request.getTags());
         replaceExperiences(diary.getId(), request.getExperienceIds());
         replaceKnowledge(diary.getId(), request.getKnowledgeIds());
+        replaceRelatedDiaries(diary.getId(), request.getRelatedDiaryIds());
         eventPublisher.publishEvent(AssetVectorEvent.upsert(VectorSourceTypes.DIARY, diary.getId()));
         // 手写日记没有经验卡，交给后台异步提取候选；采访生成的日记在整理阶段已经产出经验
         if (DiaryOrigins.MANUAL.equals(diary.getOrigin())) {
@@ -189,6 +193,9 @@ public class DiaryServiceImpl implements DiaryService {
         if (request.getKnowledgeIds() != null) {
             replaceKnowledge(id, request.getKnowledgeIds());
         }
+        if (request.getRelatedDiaryIds() != null) {
+            replaceRelatedDiaries(id, request.getRelatedDiaryIds());
+        }
         eventPublisher.publishEvent(AssetVectorEvent.upsert(VectorSourceTypes.DIARY, id));
         return toDetail(diary, tags);
     }
@@ -204,6 +211,9 @@ public class DiaryServiceImpl implements DiaryService {
             eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.EXPERIENCE, experience.getId()));
         }
         diaryMapper.deleteById(id);
+        // 日记—日记关联是本服务独有的有向表，删除时双向清理，防止对端详情页出现死链
+        diaryDiaryMapper.delete(Wrappers.<DiaryDiary>lambdaQuery().eq(DiaryDiary::getDiaryId, id));
+        diaryDiaryMapper.delete(Wrappers.<DiaryDiary>lambdaQuery().eq(DiaryDiary::getRelatedDiaryId, id));
         eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.DIARY, id));
     }
 
@@ -289,6 +299,32 @@ public class DiaryServiceImpl implements DiaryService {
             relation.setDiaryId(diaryId);
             relation.setKnowledgeId(knowledgeId);
             diaryKnowledgeMapper.insert(relation);
+        }
+        return ids;
+    }
+
+    /**
+     * 全量替换日记—日记关联（有向：diaryId → relatedDiaryId）。
+     * 只接受当前用户自己的其它日记，本篇 id 与越权 id 静默过滤。
+     */
+    private List<Long> replaceRelatedDiaries(Long diaryId, List<Long> rawIds) {
+        List<Long> ids = rawIds == null ? List.of()
+                : rawIds.stream().filter(Objects::nonNull).distinct()
+                        .filter(candidate -> !candidate.equals(diaryId))
+                        .toList();
+        if (!ids.isEmpty()) {
+            Set<Long> owned = diaryMapper.selectList(Wrappers.<Diary>lambdaQuery()
+                            .eq(Diary::getUserId, CurrentUser.id())
+                            .in(Diary::getId, ids))
+                    .stream().map(Diary::getId).collect(Collectors.toSet());
+            ids = ids.stream().filter(owned::contains).toList();
+        }
+        diaryDiaryMapper.delete(Wrappers.<DiaryDiary>lambdaQuery().eq(DiaryDiary::getDiaryId, diaryId));
+        for (Long relatedId : ids) {
+            DiaryDiary relation = new DiaryDiary();
+            relation.setDiaryId(diaryId);
+            relation.setRelatedDiaryId(relatedId);
+            diaryDiaryMapper.insert(relation);
         }
         return ids;
     }
@@ -388,6 +424,7 @@ public class DiaryServiceImpl implements DiaryService {
     private DiaryDetailVO toDetail(Diary diary, List<String> tags) {
         List<Long> experienceIds = loadExperienceIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
         List<Long> knowledgeIds = loadKnowledgeIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
+        List<Long> relatedDiaryIds = loadRelatedDiaryIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
         DiaryDetailVO vo = new DiaryDetailVO();
         vo.setId(diary.getId());
         vo.setTitle(diary.getTitle());
@@ -401,6 +438,7 @@ public class DiaryServiceImpl implements DiaryService {
         vo.setKnowledgeCount(knowledgeIds.size());
         vo.setExperienceIds(experienceIds);
         vo.setKnowledgeIds(knowledgeIds);
+        vo.setRelatedDiaryIds(relatedDiaryIds);
         vo.setCreatedAt(diary.getCreatedAt());
         vo.setUpdatedAt(diary.getUpdatedAt());
         return vo;
@@ -409,6 +447,7 @@ public class DiaryServiceImpl implements DiaryService {
     private DiaryListItemVO toListItem(Diary diary, List<String> tags) {
         List<Long> experienceIds = loadExperienceIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
         List<Long> knowledgeIds = loadKnowledgeIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
+        List<Long> relatedDiaryIds = loadRelatedDiaryIds(List.of(diary.getId())).getOrDefault(diary.getId(), List.of());
         DiaryListItemVO vo = new DiaryListItemVO();
         vo.setId(diary.getId());
         vo.setTitle(diary.getTitle());
@@ -421,6 +460,7 @@ public class DiaryServiceImpl implements DiaryService {
         vo.setKnowledgeCount(knowledgeIds.size());
         vo.setExperienceIds(experienceIds);
         vo.setKnowledgeIds(knowledgeIds);
+        vo.setRelatedDiaryIds(relatedDiaryIds);
         vo.setCreatedAt(diary.getCreatedAt());
         return vo;
     }
@@ -447,6 +487,19 @@ public class DiaryServiceImpl implements DiaryService {
         Map<Long, List<Long>> result = new LinkedHashMap<>();
         for (DiaryKnowledge relation : relations) {
             result.computeIfAbsent(relation.getDiaryId(), key -> new ArrayList<>()).add(relation.getKnowledgeId());
+        }
+        return result;
+    }
+
+    private Map<Long, List<Long>> loadRelatedDiaryIds(List<Long> diaryIds) {
+        if (diaryIds.isEmpty()) {
+            return Map.of();
+        }
+        List<DiaryDiary> relations = diaryDiaryMapper.selectList(
+                Wrappers.<DiaryDiary>lambdaQuery().in(DiaryDiary::getDiaryId, diaryIds));
+        Map<Long, List<Long>> result = new LinkedHashMap<>();
+        for (DiaryDiary relation : relations) {
+            result.computeIfAbsent(relation.getDiaryId(), key -> new ArrayList<>()).add(relation.getRelatedDiaryId());
         }
         return result;
     }

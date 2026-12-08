@@ -34,6 +34,8 @@ export interface DiaryPayload {
   experienceIds?: number[];
   /** 挂到这篇日记上的已有知识（全量替换语义；更新时不传表示不改动） */
   knowledgeIds?: number[];
+  /** 关联的其它日记（全量替换语义；更新时不传表示不改动） */
+  relatedDiaryIds?: number[];
 }
 
 interface DiaryDto {
@@ -49,6 +51,7 @@ interface DiaryDto {
   knowledgeCount?: number;
   experienceIds?: Array<number | string>;
   knowledgeIds?: Array<number | string>;
+  relatedDiaryIds?: Array<number | string>;
   createdAt: string;
   updatedAt?: string;
 }
@@ -56,6 +59,7 @@ interface DiaryDto {
 export function toDiary(dto: DiaryDto): Diary {
   const experienceIds = (dto.experienceIds ?? []).map(String);
   const knowledgeIds = (dto.knowledgeIds ?? []).map(String);
+  const relatedDiaryIds = (dto.relatedDiaryIds ?? []).map(String);
   return {
     id: String(dto.id),
     title: dto.title,
@@ -66,6 +70,7 @@ export function toDiary(dto: DiaryDto): Diary {
     visibility: dto.visibility ?? "private",
     experienceIds,
     knowledgeIds,
+    relatedDiaryIds,
     experienceCount: dto.experienceCount ?? experienceIds.length,
     knowledgeCount: dto.knowledgeCount ?? knowledgeIds.length,
     origin: dto.origin === "interview" ? "interview" : dto.origin === "review" ? "review" : "manual",

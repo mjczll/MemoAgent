@@ -43,22 +43,23 @@
           <div class="panel-head"><b>🔗 查看关系图</b><span class="spacer" /><span class="small faint">查看该日记的局部关系网络</span></div>
         </div>
 
-        <div v-if="similar.length" class="panel">
+        <div v-if="relatedDiaries.length" class="panel">
           <div class="panel-head">
-            <b>相似记录</b>
+            <b>关联日记</b>
             <span class="spacer" />
-            <span class="small faint">{{ similar.length }} 条</span>
+            <span class="small faint">{{ relatedDiaries.length }} 篇</span>
           </div>
           <div class="panel-body stack" style="gap: 6px">
             <button
-              v-for="hit in similar"
-              :key="`${hit.kind}-${hit.id}`"
+              v-for="item in relatedDiaries"
+              :key="item.id"
               class="btn ghost sm"
               style="justify-content: flex-start; text-align: left; gap: 8px"
-              @click="openSimilar(hit)"
+              :title="`查看「${item.title}」`"
+              @click="router.push(`/diaries/${item.id}`)"
             >
-              <span style="flex: 1">{{ hit.title }}</span>
-              <span class="small faint">{{ hit.score.toFixed(2) }}</span>
+              <span style="flex: 1">{{ item.title }}</span>
+              <span class="small faint">{{ item.date }}</span>
             </button>
           </div>
         </div>
@@ -210,7 +211,6 @@ import {
 } from "@/api/diary";
 import { createExperience } from "@/api/experience";
 import { errorMessage } from "@/api/http";
-import { fetchSimilarDiary, type SearchHit } from "@/api/search";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
@@ -240,7 +240,6 @@ const extractError = ref("");
 const savingExperiences = ref(false);
 const candidates = ref<OrganizedExperience[]>([]);
 const diary = ref<Diary | undefined>();
-const similar = ref<SearchHit[]>([]);
 const autoCandidates = ref<DiaryCandidate[]>([]);
 const busyCandidate = ref<number | null>(null);
 let candidateTimer: number | null = null;
@@ -313,6 +312,13 @@ const experiences = computed(() => {
 const knowledges = computed(() =>
   library.knowledge.filter((item) => item.id && diary.value?.knowledgeIds.includes(item.id)),
 );
+
+/** 勾选挂载的其它日记（diary—diary 有向关联）；列表未覆盖到的 id 静默跳过 */
+const relatedDiaries = computed(() =>
+  (diary.value?.relatedDiaryIds ?? [])
+    .map((id) => library.diaries.find((item) => item.id === id))
+    .filter((item): item is Diary => Boolean(item)),
+);
 const wikiLinks = computed(() => (diary.value ? extractWikiLinks(diary.value.content) : []));
 
 watch(
@@ -322,15 +328,12 @@ watch(
     candidates.value = [];
     extracted.value = false;
     extractError.value = "";
-    similar.value = [];
     autoCandidates.value = [];
     clearCandidateTimer();
     await library.refreshExperiences();
     await library.refreshKnowledge();
     diary.value = id ? await library.fetchDiary(id) : undefined;
     loading.value = false;
-    // 相似提醒是增强信息，不阻塞正文渲染，失败也不提示
-    void loadSimilar(id);
     // 手写日记且还没有经验卡：候选可能还在后台生成，补拉两次
     if (diary.value?.origin === "manual" && !experiences.value.length) {
       void loadCandidates(id);
@@ -338,25 +341,6 @@ watch(
   },
   { immediate: true },
 );
-
-async function loadSimilar(id: string) {
-  if (!id) return;
-  try {
-    // 多取几条再筛，这样后端未重启也不会因为过滤而凑不够数
-    const result = await fetchSimilarDiary(id, 8);
-    similar.value = result.available
-      ? result.hits.filter((hit) => hit.kind === "diary").slice(0, 5)
-      : [];
-  } catch {
-    similar.value = [];
-  }
-}
-
-function openSimilar(hit: SearchHit) {
-  if (hit.kind === "diary") router.push(`/diaries/${hit.id}`);
-  else if (hit.kind === "experience") router.push(`/experiences/${hit.id}`);
-  else router.push(`/knowledge/${hit.id}`);
-}
 
 async function removeDiary() {
   const target = diary.value;

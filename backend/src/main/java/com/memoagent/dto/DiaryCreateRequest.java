@@ -33,4 +33,7 @@ public class DiaryCreateRequest {
 
     /** 要挂到这篇日记上的已有知识 id（必须属于当前用户）；create 时为初始关联。 */
     private List<Long> knowledgeIds;
+
+    /** 要关联的其它日记 id（必须属于当前用户且不为本篇）；create 时为初始关联。 */
+    private List<Long> relatedDiaryIds;
 }

@@ -36,4 +36,7 @@ public class DiaryUpdateRequest {
 
     /** 全量替换语义，同 experienceIds。 */
     private List<Long> knowledgeIds;
+
+    /** 全量替换语义，同 experienceIds；关联的其它日记（不能包含本篇）。 */
+    private List<Long> relatedDiaryIds;
 }

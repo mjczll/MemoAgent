@@ -25,6 +25,7 @@ public class DiaryDetailVO {
     private int knowledgeCount;
     private List<Long> experienceIds;
     private List<Long> knowledgeIds;
+    private List<Long> relatedDiaryIds;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm")
     private LocalDateTime createdAt;

@@ -351,11 +351,12 @@ export const useLibraryStore = defineStore("library", {
     /** patch 关联字段用 number[]（提交给后端的形态），与 Diary 上的 string[] 展示形态区分 */
     async updateDiary(
       id: string,
-      patch: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds"> & {
+      patch: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds" | "relatedDiaryIds"> & {
         title: string;
         content: string;
         experienceIds?: number[];
         knowledgeIds?: number[];
+        relatedDiaryIds?: number[];
       },
     ) {
       const current = this.diaryById(id);
@@ -369,6 +370,7 @@ export const useLibraryStore = defineStore("library", {
         // 全量替换语义：调用方不带时回落到既有关联，避免误删
         experienceIds: patch.experienceIds ?? current?.experienceIds?.map(Number),
         knowledgeIds: patch.knowledgeIds ?? current?.knowledgeIds?.map(Number),
+        relatedDiaryIds: patch.relatedDiaryIds ?? current?.relatedDiaryIds?.map(Number),
       });
       this.diaries = upsertById(this.diaries, diary);
       // 标题/正文变了，按关键词缓存的查询结果里的旧文本已过期
@@ -412,11 +414,12 @@ export const useLibraryStore = defineStore("library", {
     },
 
     async createDiary(
-      input: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds"> & {
+      input: Omit<Partial<Diary>, "experienceIds" | "knowledgeIds" | "relatedDiaryIds"> & {
         title: string;
         content: string;
         experienceIds?: number[];
         knowledgeIds?: number[];
+        relatedDiaryIds?: number[];
       },
     ): Promise<string> {
       const diary = await createDiaryApi({
@@ -428,6 +431,7 @@ export const useLibraryStore = defineStore("library", {
         tags: input.tags ?? [],
         experienceIds: input.experienceIds,
         knowledgeIds: input.knowledgeIds,
+        relatedDiaryIds: input.relatedDiaryIds,
       });
       this.diaries = upsertById(this.diaries, diary);
       // 新日记不在任何已缓存的查询结果里，清掉让下次进页直接画到新数据

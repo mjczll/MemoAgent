@@ -156,7 +156,13 @@
 
     <!-- 选中节点预览抽屉：相关引用同款——右侧滑入，预览数据 + 图内跳转 + 详情链接 -->
     <transition name="card">
-      <aside v-if="selectedNode" class="node-drawer" :aria-label="`节点预览：${selectedNode.label}`">
+      <aside
+        v-if="selectedNode"
+        ref="drawerEl"
+        class="node-drawer"
+        tabindex="-1"
+        :aria-label="`节点预览：${selectedNode.label}`"
+      >
         <header class="drawer-head">
           <span class="ref-head-group">
             <span class="card-kind" :class="`kind-${selectedNode.type}`">{{ typeLabel[selectedNode.type] }}</span>
@@ -165,33 +171,53 @@
           <button type="button" class="ref-close" aria-label="关闭" @click="closeDrawer">✕</button>
         </header>
         <div class="drawer-body">
-          <div class="drawer-title">{{ selectedNode.label }}</div>
-          <p v-if="nodeSummary" class="drawer-summary">{{ nodeSummary }}</p>
-          <p v-if="nodeDetailLoading" class="small faint drawer-loading">正在载入内容…</p>
-          <div v-else-if="nodeContent" class="drawer-content">{{ nodeContent }}</div>
-          <div class="drawer-meta">
-            <span><b>{{ selectedNode.degree }}</b> 个连接</span>
-            <span v-if="selectedNode.updatedAt">· {{ relative(selectedNode.updatedAt) }} 更新</span>
-          </div>
-          <div v-if="neighbors.length" class="drawer-links">
-            <div class="drawer-links-title">关联节点 · {{ neighbors.length }}</div>
-            <button
-              v-for="item in neighbors"
-              :key="`${item.type}-${item.id}`"
-              type="button"
-              class="link-card"
-              :title="`在图中查看「${item.label}」`"
-              @click="selectNeighbor(item)"
-            >
-              <span class="link-rel">{{ item.rel }}</span>
-              <span class="link-label">{{ item.label }}</span>
-            </button>
-          </div>
+          <transition name="swap" mode="out-in">
+            <div :key="selectedNode.id" class="drawer-inner">
+              <div class="drawer-title">{{ selectedNode.label }}</div>
+              <p v-if="nodeSummary" class="drawer-summary">{{ nodeSummary }}</p>
+              <!-- 正文区：骨架屏 → 内容 / 空态 / 失败提示，避免布局跳动 -->
+              <div v-if="selectedNode.type !== 'domain'" class="drawer-content-group">
+                <span class="drawer-eyebrow">正文</span>
+                <div v-if="nodeDetailLoading" class="drawer-skeleton" aria-hidden="true">
+                  <span class="sk-line w90" />
+                  <span class="sk-line w75" />
+                  <span class="sk-line w60" />
+                </div>
+                <p v-else-if="nodeContentError" class="drawer-fallback">
+                  正文加载失败，已保留摘要，可稍后重试或前往详情查看。
+                </p>
+                <div v-else-if="nodeContent" class="drawer-content">{{ nodeContent }}</div>
+                <p v-else class="drawer-fallback">暂无正文内容。</p>
+              </div>
+              <div class="drawer-meta">
+                <span><b>{{ selectedNode.degree }}</b> 个连接</span>
+                <span v-if="selectedNode.updatedAt">· {{ relative(selectedNode.updatedAt) }} 更新</span>
+              </div>
+              <div class="drawer-links">
+                <div class="drawer-links-title">关联节点 · {{ neighbors.length }}</div>
+                <template v-if="neighbors.length">
+                  <button
+                    v-for="item in neighbors"
+                    :key="`${item.type}-${item.id}`"
+                    type="button"
+                    class="link-card"
+                    :title="`在图中查看「${item.label}」`"
+                    @click="selectNeighbor(item)"
+                  >
+                    <span class="link-rel">{{ item.rel }}</span>
+                    <span class="link-label">{{ item.label }}</span>
+                    <span class="link-arrow" aria-hidden="true">→</span>
+                  </button>
+                </template>
+                <p v-else class="drawer-fallback">暂无关联节点。</p>
+              </div>
+            </div>
+          </transition>
         </div>
         <footer class="drawer-foot">
           <button
             type="button"
-            class="btn sm primary full-w"
+            class="btn sm primary full-w drawer-cta"
             :disabled="selectedNode.type === 'domain'"
             @click="openNode(selectedNode)"
           >
@@ -204,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useGraphEngine } from "@/composables/useGraphEngine";
 import { fetchGraph, fetchLocalGraph } from "@/api/graph";
@@ -416,28 +442,40 @@ const nodeSummary = computed(() => {
 /** 正文预览：抽屉打开后按需拉全量资产，graph 接口本身不带内容 */
 const nodeContent = ref("");
 const nodeDetailLoading = ref(false);
+const nodeContentError = ref(false);
+const drawerEl = ref<HTMLElement | null>(null);
+
+/** 请求序列号：快速连续切换节点时，晚到的旧响应不得覆盖新选中节点的数据 */
+let detailSeq = 0;
 
 watch(selectedNode, async (node) => {
+  const seq = ++detailSeq;
   nodeContent.value = "";
-  if (!node || node.type === "domain" || !node.refId) return;
+  nodeContentError.value = false;
+  if (!node || node.type === "domain" || !node.refId) {
+    nodeDetailLoading.value = false;
+    return;
+  }
   nodeDetailLoading.value = true;
   try {
+    let content = "";
     if (node.type === "diary") {
-      const diary = await library.fetchDiary(node.refId);
-      nodeContent.value = diary?.content ?? "";
+      content = (await library.fetchDiary(node.refId))?.content ?? "";
     } else if (node.type === "experience") {
       const experience = await library.fetchExperience(node.refId);
-      nodeContent.value = [experience?.problem, experience?.solution, experience?.lesson]
+      content = [experience?.problem, experience?.solution, experience?.lesson]
         .filter(Boolean)
         .join("\n\n");
     } else if (node.type === "knowledge") {
-      const knowledge = await library.fetchKnowledgeItem(node.refId);
-      nodeContent.value = knowledge?.content ?? "";
+      content = (await library.fetchKnowledgeItem(node.refId))?.content ?? "";
     }
+    if (seq !== detailSeq) return;
+    nodeContent.value = content;
   } catch {
-    // 内容预览是增强信息，失败就只显示摘要，不弹错误
+    // 内容预览是增强信息：失败保留摘要与元数据，正文区轻量提示
+    if (seq === detailSeq) nodeContentError.value = true;
   } finally {
-    nodeDetailLoading.value = false;
+    if (seq === detailSeq) nodeDetailLoading.value = false;
   }
 });
 
@@ -474,6 +512,25 @@ function closeDrawer() {
   select(null);
   selectedNodeId.value = null;
 }
+
+/* ---- 抽屉键盘与焦点 ---- */
+let lastFocused: HTMLElement | null = null;
+
+function onWindowKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape" && selectedNodeId.value) closeDrawer();
+}
+
+watch(selectedNodeId, (id, prev) => {
+  if (id && !prev) {
+    // 打开：记录来源焦点并落入抽屉，键盘用户可直接 Tab 到关闭/关联节点
+    lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    nextTick(() => drawerEl.value?.focus());
+  } else if (!id && prev) {
+    // 关闭：把焦点还给触发前的元素（画布节点非 DOM 元素，通常回到 body）
+    lastFocused?.focus();
+    lastFocused = null;
+  }
+});
 
 function openNode(n: { type: string; refId?: string }) {
   if (!n.refId || n.type === "domain") return;
@@ -513,6 +570,18 @@ function reloadLocal() {
   setTimeout(() => fitView(), 300);
 }
 
+/** 从详情页跳转而来（/graph/local/:id）：局部图就绪后自动选中中心节点并打开预览抽屉 */
+function focusLocalNode() {
+  if (!isLocal.value || !localId.value) return;
+  const node = graphData.value.nodes.find(
+    (item) => item.type === localType.value && item.refId === localId.value,
+  );
+  if (node) {
+    select(node.id);
+    selectedNodeId.value = node.id;
+  }
+}
+
 function currentSettings(): GraphSettings {
   return {
     searchQuery: searchQuery.value,
@@ -549,11 +618,12 @@ watch(currentSettings, (value) => {
 watch(colorGroups, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch([typeFilter, orphansOnly, edgeFilter], () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch(searchQuery, (q) => search(q));
-watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(50, true), 300); });
+watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(50, true), 300); focusLocalNode(); });
 watch([isLocal, localId, localDepth, domain], () => { void loadGraph(); });
 
 /* ---- Mount ---- */
 onMounted(async () => {
+  window.addEventListener("keydown", onWindowKeydown);
   if (!canvasHost.value) return;
   // 数据加载与引擎挂载并行发起，但 setData 前保证两者都完成，
   // 避免数据先到、watch 里的 setData 在引擎未就绪时被静默丢弃
@@ -565,10 +635,15 @@ onMounted(async () => {
   search(searchQuery.value);
   const d = buildInput();
   setData(d.nodes, d.edges);
+  focusLocalNode();
   // 初始几次 fitView 让图居中：全部瞬时生效，不播放「节点缩到正常大小」的动画
   fitView(50, true);
   setTimeout(() => fitView(50, true), 500);
   setTimeout(() => fitView(50, true), 1000);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>
 
@@ -650,26 +725,49 @@ onMounted(async () => {
 .full-w { width: 100%; }
 
 /* ============ 选中节点预览抽屉（相关引用同款） ============ */
+/* 类型徽标配色统一收敛为组件级变量；浅色主题在下方单独覆盖保证对比度 */
 .node-drawer {
+  --badge-diary-bg: rgba(125, 155, 191, 0.2);
+  --badge-diary-ink: #a9c1d9;
+  --badge-experience-bg: rgba(168, 155, 191, 0.2);
+  --badge-experience-ink: #c5b8d5;
+  --badge-knowledge-bg: rgba(131, 179, 164, 0.2);
+  --badge-knowledge-ink: #a9d7c2;
+  --badge-domain-bg: rgba(207, 207, 207, 0.16);
+  --badge-domain-ink: var(--ink-2);
+
   position: absolute;
   top: 12px;
   right: 12px;
-  width: min(380px, 92vw);
+  width: clamp(340px, 27vw, 420px);
   max-height: calc(100% - 24px);
   display: flex;
   flex-direction: column;
   background: var(--paper);
   border: 1px solid var(--line-2);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
   z-index: 35;
   animation: drawer-slide 0.18s ease-out;
+  outline: none;
+}
+
+html[data-theme="light"] .node-drawer {
+  --badge-diary-bg: rgba(74, 106, 140, 0.14);
+  --badge-diary-ink: #48678a;
+  --badge-experience-bg: rgba(122, 104, 158, 0.14);
+  --badge-experience-ink: #675789;
+  --badge-knowledge-bg: rgba(80, 140, 118, 0.14);
+  --badge-knowledge-ink: #3d715c;
+  --badge-domain-bg: rgba(26, 26, 28, 0.07);
+  --badge-domain-ink: var(--ink-2);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.1);
 }
 
 @keyframes drawer-slide {
   from {
-    transform: translateX(16px);
-    opacity: 0.6;
+    transform: translateX(12px);
+    opacity: 0;
   }
   to {
     transform: none;
@@ -681,7 +779,9 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
+  gap: 8px;
+  min-height: 52px;
+  padding: 10px 12px 10px 14px;
   border-bottom: 1px solid var(--line-2);
   font-size: 13px;
 }
@@ -694,38 +794,50 @@ onMounted(async () => {
 }
 
 .ref-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
+  border-radius: 50%;
   background: transparent;
   color: var(--mute);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
-  padding: 2px 4px;
   cursor: pointer;
-  transition: color 0.15s;
+  transition: color 0.12s, background 0.12s;
 }
 
 .ref-close:hover {
   color: var(--ink);
+  background: var(--hover);
 }
 
-/* 类型徽标（沿用原信息卡的低饱和配色） */
+.ref-close:focus-visible {
+  outline: 1px solid var(--line-1);
+}
+
+/* 类型徽标（低饱和独立配色，走上方组件变量） */
 .card-kind {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  padding: 2px 6px;
-  border-radius: 3px;
+  padding: 2px 7px;
+  border-radius: 4px;
   font-weight: 500;
   flex: 0 0 auto;
 }
 
-.kind-diary { background: rgba(125,155,191,0.18); color: #a8c0d8; }
-.kind-experience { background: rgba(168,155,191,0.18); color: #c4b7d4; }
-.kind-knowledge { background: rgba(131,179,164,0.18); color: #a8d6c1; }
-.kind-domain { background: rgba(207,207,207,0.18); color: var(--ink); }
+.kind-diary { background: var(--badge-diary-bg); color: var(--badge-diary-ink); }
+.kind-experience { background: var(--badge-experience-bg); color: var(--badge-experience-ink); }
+.kind-knowledge { background: var(--badge-knowledge-bg); color: var(--badge-knowledge-ink); }
+.kind-domain { background: var(--badge-domain-bg); color: var(--badge-domain-ink); }
 
+/* 领域名：次级信息，不与标题争层级 */
 .card-domain {
-  font-size: 12px;
+  font-size: 11px;
   font-family: var(--mono);
   color: var(--ink-2);
   overflow: hidden;
@@ -738,14 +850,28 @@ onMounted(async () => {
   min-height: 0;
   overflow-y: auto;
   padding: 14px 16px;
+}
+
+/* 切换节点时主体内容轻量淡出淡入（120ms），抽屉本身不重滑 */
+.drawer-inner {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
+.swap-enter-active,
+.swap-leave-active {
+  transition: opacity 0.12s ease-out;
+}
+
+.swap-enter-from,
+.swap-leave-to {
+  opacity: 0;
+}
+
 .drawer-title {
-  font-size: 14.5px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
   color: var(--ink);
   line-height: 1.5;
   word-break: break-word;
@@ -755,25 +881,33 @@ onMounted(async () => {
   margin: 0;
   font-size: 13px;
   color: var(--ink-2);
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
-.drawer-loading {
-  margin: 0;
+/* 正文区：eyebrow 轻标识 + 内嵌纸面块 */
+.drawer-content-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-/* 正文预览：内嵌纸面块。不限行数，块内滚动看全文（完整内容也可走「查看详情」） */
+.drawer-eyebrow {
+  font-size: 10.5px;
+  color: var(--faint);
+  letter-spacing: 0.14em;
+}
+
 .drawer-content {
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--surface-2);
   color: var(--ink);
   font-size: 12.5px;
-  line-height: 1.75;
+  line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 300px;
+  max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -791,6 +925,53 @@ onMounted(async () => {
 
 .drawer-content::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* 骨架屏：首次打开占位，避免内容到达时布局跳动 */
+.drawer-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.sk-line {
+  position: relative;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--skel);
+  overflow: hidden;
+}
+
+.sk-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--hover-strong), transparent);
+  animation: sk-shimmer 1.2s infinite;
+}
+
+.sk-line.w90 { width: 90%; }
+.sk-line.w75 { width: 75%; }
+.sk-line.w60 { width: 60%; }
+
+@keyframes sk-shimmer {
+  to { transform: translateX(100%); }
+}
+
+/* 空态 / 失败提示：虚线框轻提示，看起来不像输入框 */
+.drawer-fallback {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 9px;
+  color: var(--mute);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .drawer-meta {
@@ -820,18 +1001,18 @@ onMounted(async () => {
   letter-spacing: 0.04em;
 }
 
-/* 图内跳转行：关系标签 + 邻居标题，整行可点 */
+/* 图内跳转行：关系徽标 + 邻居标题 + 方向提示，整行可点、键盘可达 */
 .link-card {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.12s, background 0.12s;
 }
 
 .link-card:hover {
@@ -839,11 +1020,19 @@ onMounted(async () => {
   background: var(--hover);
 }
 
+.link-card:focus-visible {
+  outline: 1px solid var(--line-1);
+  outline-offset: 1px;
+}
+
 .link-rel {
   flex: 0 0 auto;
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--mute);
   font-family: var(--mono);
+  padding: 1px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
 }
 
 .link-label {
@@ -861,11 +1050,43 @@ onMounted(async () => {
   color: var(--ink);
 }
 
+.link-arrow {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 12px;
+  transition: color 0.12s, transform 0.12s;
+}
+
+.link-card:hover .link-arrow {
+  color: var(--ink-2);
+  transform: translateX(2px);
+}
+
 .drawer-foot {
   padding: 12px 14px;
   border-top: 1px solid var(--line-2);
 }
 
-.card-enter-active, .card-leave-active { transition: opacity 0.18s ease-out, transform 0.18s ease-out; }
-.card-enter-from, .card-leave-to { opacity: 0; transform: translateX(16px); }
+.drawer-cta {
+  height: 36px;
+}
+
+/* 抽屉开合：开 180ms / 关 150ms */
+.card-enter-active { transition: opacity 0.18s ease-out, transform 0.18s ease-out; }
+.card-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
+.card-enter-from, .card-leave-to { opacity: 0; transform: translateX(12px); }
+
+@media (max-width: 640px) {
+  .node-drawer {
+    width: min(92vw, 420px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-drawer { animation: none; }
+  .card-enter-active, .card-leave-active,
+  .swap-enter-active, .swap-leave-active,
+  .link-card, .link-card:hover .link-arrow, .link-arrow { transition: none; }
+  .sk-line::after { animation: none; }
+}
 </style>

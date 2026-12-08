@@ -74,6 +74,8 @@ export interface Diary {
   visibility: Visibility;
   experienceIds: string[];
   knowledgeIds: string[];
+  /** 关联的其它日记（有向：本篇 → 这些日记） */
+  relatedDiaryIds: string[];
   experienceCount?: number;
   knowledgeCount?: number;
   /** 来源：采访生成 / 手动记录 / 复盘汇总 */

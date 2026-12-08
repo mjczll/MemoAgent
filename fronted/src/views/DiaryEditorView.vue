@@ -475,8 +475,18 @@ function assetTitle(type: HitKind, id: string) {
 }
 
 /** 编辑已有日记：既有关联先落进列表（默认勾选），保存时全量提交才不会误删旧链接 */
-function loadLinkedItems(diary: { experienceIds: string[]; knowledgeIds: string[] }) {
+function loadLinkedItems(diary: { experienceIds: string[]; knowledgeIds: string[]; relatedDiaryIds?: string[] }) {
   const items: RelatedItem[] = [];
+  for (const id of diary.relatedDiaryIds ?? []) {
+    items.push({
+      type: "diary",
+      id,
+      title: assetTitle("diary", id) ?? `日记 #${id}`,
+      summary: "",
+      score: null,
+      linked: true,
+    });
+  }
   for (const id of diary.experienceIds) {
     items.push({
       type: "experience",
@@ -547,6 +557,7 @@ async function recallRelated() {
 function collectRelatedIds() {
   const experienceIds = new Set<number>();
   const knowledgeIds = new Set<number>();
+  const relatedDiaryIds = new Set<number>();
   for (const item of related.value) {
     if (!selectedRelated.value[relationKey(item)]) continue;
     const id = Number(item.id);
@@ -555,13 +566,14 @@ function collectRelatedIds() {
     } else if (item.type === "knowledge") {
       knowledgeIds.add(id);
     } else if (item.type === "diary") {
-      // 与草稿中心同规则：勾旧日记等于把它的经验卡一并挂过来
+      // 勾旧日记 = 建立 diary—diary 关联 + 把它的经验卡一并挂过来（与草稿中心同规则）
+      relatedDiaryIds.add(id);
       library.experiences
         .filter((experience) => experience.diaryId === String(item.id))
         .forEach((experience) => experienceIds.add(Number(experience.id)));
     }
   }
-  return { experienceIds: [...experienceIds], knowledgeIds: [...knowledgeIds] };
+  return { experienceIds: [...experienceIds], knowledgeIds: [...knowledgeIds], relatedDiaryIds: [...relatedDiaryIds] };
 }
 
 /* ---------- textarea 自适应高度：内容撑开、内部不出滚动条 ---------- */
@@ -695,7 +707,7 @@ async function saveSelectedExperiences(diaryId: string) {
 async function save() {
   if (!canSave.value) return;
   const summary = form.summary.trim() || form.content.replace(/[#>*`\-\n]/g, " ").trim().slice(0, 60);
-  const { experienceIds, knowledgeIds } = collectRelatedIds();
+  const { experienceIds, knowledgeIds, relatedDiaryIds } = collectRelatedIds();
   saving.value = true;
   saveFailed.value = false;
   try {
@@ -710,6 +722,7 @@ async function save() {
           origin: "manual",
           experienceIds,
           knowledgeIds,
+          relatedDiaryIds,
         });
     if (isEdit.value) {
       await library.updateDiary(id, {
@@ -720,6 +733,7 @@ async function save() {
         content: form.content,
         experienceIds,
         knowledgeIds,
+        relatedDiaryIds,
       });
     }
     try {
