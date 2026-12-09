@@ -7,7 +7,7 @@
           {{
             error
               ? "后端数据不可用，列表未加载。"
-              : `AI 生成的草稿确认提交后才会保存为日记 / 经验 / 知识：包括采访整理、复盘整理和自动生成的本周回顾。`
+              : `AI 生成的草稿确认提交后才会保存为日记 / 经验 / 知识；也包括新建经验 / 知识时手动保存的草稿，点击可恢复继续填写。`
           }}
         </p>
       </div>
@@ -15,14 +15,14 @@
 
     <div class="panel">
       <div class="panel-head">
-        <b>{{ error ? "加载失败" : `共 ${drafts.length} 份待确认` }}</b>
+        <b>{{ error ? "加载失败" : `共 ${merged.length} 份待确认` }}</b>
         <span class="spacer" />
         <span class="small faint">{{
           error
             ? "后端数据不可用，以下内容不完整"
             : loading
               ? "正在从后端加载…"
-              : "点击任意一条进入草稿确认页"
+              : "点击任意一条继续处理"
         }}</span>
       </div>
 
@@ -33,56 +33,30 @@
       </div>
       <div v-else class="list">
         <div
-          v-for="item in drafts"
-          :key="item.id"
+          v-for="item in merged"
+          :key="item.key"
           class="list-row"
-          @click="router.push(`/diaries/draft/${item.id}`)"
+          @click="open(item)"
         >
           <div class="title">
             <b>{{ item.title }}</b>
-            <span v-if="isAutoReview(item)" class="tag accent origin-inline">自动回顾</span>
+            <span class="tag origin-inline" :class="{ accent: item.accent }">{{ item.badge }}</span>
           </div>
           <div class="meta">
-            <span>{{ relative(item.updatedAt) }}更新</span>
-            <span>{{ sourceLabel(item) }}</span>
+            <span>{{ item.time }}</span>
+            <span>{{ item.source }}</span>
           </div>
+          <button class="icon-btn row-delete" title="删除草稿" @click.stop="remove(item)">✕</button>
         </div>
       </div>
       <EmptyState
-        v-if="!loading && !error && !drafts.length"
+        v-if="!loading && !error && !merged.length"
         icon="✓"
         title="没有待确认的草稿"
-        hint="采访或复盘整理后生成的草稿会出现在这里。"
+        hint="采访或复盘整理后生成的草稿会出现在这里；写日记、新建经验 / 知识时取消或误关也可保存为草稿。"
       >
         <button class="btn primary sm" @click="router.push('/')">去开始一次对话</button>
       </EmptyState>
-    </div>
-
-    <!-- 手动草稿：新建经验/知识弹窗误关时保存的未完成表单，点击恢复继续填写 -->
-    <div v-if="manual.length" class="panel" style="margin-top: 16px">
-      <div class="panel-head">
-        <b>手动草稿 · {{ manual.length }}</b>
-        <span class="spacer" />
-        <span class="small faint">新建经验 / 知识时保存的未完成内容，点击恢复继续填写</span>
-      </div>
-      <div class="list">
-        <div
-          v-for="item in manual"
-          :key="item.id"
-          class="list-row"
-          @click="restoreManual(item)"
-        >
-          <div class="title">
-            <b>{{ item.title }}</b>
-            <span class="tag origin-inline">{{ item.type === "experience" ? "经验" : "知识" }}</span>
-          </div>
-          <div class="meta">
-            <span>{{ relative(item.savedAt) }}保存</span>
-            <span>{{ item.type === "experience" ? "来自新建经验弹窗" : "来自新建知识弹窗" }}</span>
-          </div>
-          <button class="icon-btn row-delete" title="删除草稿" @click.stop="deleteManual(item.id)">✕</button>
-        </div>
-      </div>
     </div>
   </div>
 </template>
@@ -91,50 +65,120 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
+import { discardConversationDraft } from "@/api/conversation";
 import { useConversationStore } from "@/stores/conversation";
 import type { ConversationListItem } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
 import { relative } from "@/lib/format";
 import { AUTO_REVIEW_TITLE_PREFIX } from "@/lib/constants";
 import { listManualDrafts, removeManualDraft, type ManualDraft } from "@/lib/manualDrafts";
+import { useUiStore } from "@/stores/ui";
 
 const router = useRouter();
 const route = useRoute();
 const conversations = useConversationStore();
+const ui = useUiStore();
 
 const loading = ref(false);
 const error = ref("");
 
-const drafts = computed(() =>
-  conversations.sessions.filter((item) => item.status === "drafted"),
-);
-
-/* ---------- 手动草稿（localStorage） ---------- */
-
+/** 手动草稿（localStorage） */
 const manual = ref<ManualDraft[]>([]);
 
 function loadManual() {
   manual.value = listManualDrafts();
 }
 
-function restoreManual(item: ManualDraft) {
-  router.push({
-    path: item.type === "experience" ? "/experiences" : "/knowledge",
-    query: { restoreDraft: item.id },
-  });
+interface DraftRow {
+  key: string;
+  kind: "ai" | "manual";
+  id: string;
+  title: string;
+  time: string;
+  sortKey: string;
+  badge: string;
+  accent: boolean;
+  source: string;
+  manualType?: ManualDraftType;
 }
 
-function deleteManual(id: string) {
-  removeManualDraft(id);
-  loadManual();
-}
+/** AI 草稿与手动草稿合并为一份列表，仅以徽标区分来源 */
+const merged = computed<DraftRow[]>(() => {
+  const ai = conversations.sessions
+    .filter((item: ConversationListItem) => item.status === "drafted")
+    .map(
+      (item: ConversationListItem): DraftRow => ({
+        key: `ai-${item.id}`,
+        kind: "ai",
+        id: String(item.id),
+        title: item.title,
+        time: `${relative(item.updatedAt)}更新`,
+        sortKey: item.updatedAt,
+        badge: isAutoReview(item) ? "自动回顾" : "对话整理",
+        accent: isAutoReview(item),
+        source: isAutoReview(item) ? "来自每周回顾待办" : "来自对话整理",
+      }),
+    );
+  const mine = manual.value.map(
+    (d: ManualDraft): DraftRow => ({
+      key: `m-${d.id}`,
+      kind: "manual",
+      id: d.id,
+      title: d.title,
+      time: `${relative(d.savedAt)}保存`,
+      sortKey: d.savedAt,
+      badge: d.type === "experience" ? "经验" : d.type === "knowledge" ? "知识" : "日记",
+      accent: false,
+      source:
+        d.type === "experience"
+          ? "来自新建经验"
+          : d.type === "knowledge"
+            ? "来自新建知识"
+            : "来自写日记",
+      manualType: d.type,
+    }),
+  );
+  return [...ai, ...mine].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+});
 
 function isAutoReview(item: ConversationListItem) {
   return item.title.startsWith(AUTO_REVIEW_TITLE_PREFIX);
 }
 
-function sourceLabel(item: ConversationListItem) {
-  return isAutoReview(item) ? "来自每周回顾待办" : "来自对话整理";
+function open(item: DraftRow) {
+  if (item.kind === "ai") {
+    router.push(`/diaries/draft/${item.id}`);
+    return;
+  }
+  const paths: Record<NonNullable<DraftRow["manualType"]>, string> = {
+    experience: "/experiences",
+    knowledge: "/knowledge",
+    diary: "/diaries/new",
+  };
+  router.push({
+    path: paths[item.manualType ?? "diary"],
+    query: { restoreDraft: item.id },
+  });
+}
+
+async function remove(item: DraftRow) {
+  if (item.kind === "ai") {
+    // AI 草稿：丢掉草稿内容但保留对话本身，弹一次确认防误触
+    if (!window.confirm(`删除草稿「${item.title}」？对话记录会保留，但这份草稿内容不可恢复。`)) {
+      return;
+    }
+    try {
+      await discardConversationDraft(item.id);
+      ui.toast("草稿已删除，对话已保留");
+      await load(true);
+    } catch (err) {
+      ui.toast(errorMessage(err, "删除失败"), "error");
+    }
+    return;
+  }
+  removeManualDraft(item.id);
+  loadManual();
+  ui.toast("草稿已删除");
 }
 
 async function load(silent = false) {
@@ -174,7 +218,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* 手动草稿：删除叉固定在行右侧 */
+/* 删除叉固定在行右侧 */
 .list-row {
   position: relative;
 }

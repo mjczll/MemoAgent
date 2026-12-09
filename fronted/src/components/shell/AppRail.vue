@@ -180,6 +180,8 @@ const assetNav = computed<NavItem[]>(() => [
 ]);
 
 function isActive(item: { to: string }): boolean {
+  // 恢复草稿模式：路由仍在 /experiences、/knowledge，但页面主体是草稿中心，侧栏只亮草稿中心
+  if (ui.draftRestoreActive) return item.to === "/drafts";
   if (item.to === "/") return route.path === "/";
   // 草稿确认页路由挂在日记命名空间下（/diaries/draft/:id），但语义属于草稿中心
   if (item.to === "/drafts") {

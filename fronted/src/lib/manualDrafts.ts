@@ -4,7 +4,7 @@
  * 点击可回到对应页面恢复继续填写。与 AI 对话草稿（conversation.status=drafted）无关。
  */
 
-export type ManualDraftType = "experience" | "knowledge";
+export type ManualDraftType = "experience" | "knowledge" | "diary";
 
 export interface ManualDraft {
   id: string;
@@ -51,7 +51,9 @@ export function saveManualDraft(
   const draft: ManualDraft = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     type,
-    title: title.trim() || (type === "experience" ? "未命名经验" : "未命名知识"),
+    title:
+      title.trim() ||
+      (type === "experience" ? "未命名经验" : type === "knowledge" ? "未命名知识" : "未命名日记"),
     payload,
     savedAt: new Date().toISOString(),
   };
@@ -66,4 +68,27 @@ export function saveManualDraft(
 
 export function removeManualDraft(id: string) {
   write(read().filter((d) => d.id !== id));
+}
+
+/** 覆盖已有草稿（恢复后再存时不产生重复条目）；草稿已被删时退化为新建 */
+export function updateManualDraft(
+  id: string,
+  type: ManualDraftType,
+  title: string,
+  payload: Record<string, string | number>,
+): ManualDraft {
+  const drafts = read();
+  const idx = drafts.findIndex((d) => d.id === id);
+  if (idx === -1) {
+    return saveManualDraft(type, title, payload);
+  }
+  drafts[idx] = {
+    ...drafts[idx],
+    type,
+    title: title.trim() || drafts[idx].title,
+    payload,
+    savedAt: new Date().toISOString(),
+  };
+  write(drafts);
+  return drafts[idx];
 }

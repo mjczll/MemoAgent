@@ -1,6 +1,9 @@
 <template>
   <!-- Minimal Knowledge Archive：内容自限 1280px 居中（外层 main-stack wide 由路由 meta 提供） -->
   <div class="fade-in page-content">
+    <!-- 从草稿中心恢复：背景渲染草稿中心页面，恢复弹窗浮于其上，不露出经验列表 -->
+    <DraftsCenterView v-if="restoreMode" style="width: min(100%, 1180px); margin-inline: auto" />
+    <template v-else>
     <!-- 页头：与日记/知识库同一套 page-head 结构 -->
     <div class="page-head">
       <div class="grow">
@@ -102,6 +105,7 @@
         <button type="button" class="btn primary sm" @click="router.push('/')">去对话 →</button>
       </div>
     </template>
+    </template>
 
     <!-- 手动新建经验卡：经验必须归属一篇来源日记（后端 diaryId @NotNull 兜底）；
          点蒙层/✕误关时若有内容，先询问是否存为草稿（草稿中心可恢复） -->
@@ -154,7 +158,8 @@
       </div>
       <template #foot>
         <div class="row" style="justify-content: flex-end; width: 100%">
-          <button class="btn" @click="showCreate = false">取消</button>
+          <!-- 取消与点蒙层/✕ 同守卫：有内容时先询问是否存为草稿 -->
+          <button class="btn" @click="handleRequestClose">取消</button>
           <button class="btn primary" :disabled="!canCreate || creating" @click="create">
             {{ creating ? "保存中…" : "保存" }}
           </button>
@@ -179,7 +184,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { createExperience } from "@/api/experience";
 import { errorMessage } from "@/api/http";
@@ -189,15 +194,24 @@ import FilterSearch from "@/components/base/FilterSearch.vue";
 import FilterSelect from "@/components/base/FilterSelect.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import SuggestCombo from "@/components/base/SuggestCombo.vue";
+import DraftsCenterView from "@/views/DraftsCenterView.vue";
 import { useFilterSync } from "@/lib/filterSync";
-import { getManualDraft, removeManualDraft, saveManualDraft } from "@/lib/manualDrafts";
+import { getManualDraft, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 
 const router = useRouter();
 const route = useRoute();
+
+/** 恢复草稿模式：页面主体隐藏、只显示恢复弹窗（setup 同步判定，避免列表闪现） */
+const restoreMode = ref(Boolean(route.query.restoreDraft));
 const library = useLibraryStore();
 const ui = useUiStore();
+
+// 恢复草稿期间侧栏高亮「草稿中心」而非经验页：路由仍在 /experiences，靠全局状态旁路
+ui.draftRestoreActive = restoreMode.value;
+watch(restoreMode, (v) => (ui.draftRestoreActive = v));
+onBeforeUnmount(() => (ui.draftRestoreActive = false));
 
 /** 领域会随记录无限增长，所以用下拉而不是胶囊（筛选语言规范） */
 const { filters, applyRoute, writeRoute } = useFilterSync({
@@ -288,28 +302,49 @@ function handleRequestClose() {
     return;
   }
   showCreate.value = false;
+  // 恢复草稿模式下关闭弹窗：回草稿中心（正常新建则留在本页）
+  if (restoreMode.value) router.push("/drafts");
 }
 
 function discardCreate() {
   showCloseConfirm.value = false;
   showCreate.value = false;
   ui.toast("已放弃未保存的内容");
+  // 从草稿中心恢复的：放弃后回到草稿中心
+  if (restoredDraftId.value) router.push("/drafts");
 }
 
 function saveAsDraft() {
   showCloseConfirm.value = false;
   showCreate.value = false;
+  if (restoredDraftId.value) {
+    // 从草稿恢复后再存：覆盖原草稿，不产生重复条目，然后回草稿中心
+    updateManualDraft(restoredDraftId.value, "experience", createForm.title, { ...createForm });
+    ui.toast("已存入草稿中心");
+    router.push("/drafts");
+    return;
+  }
   saveManualDraft("experience", createForm.title, { ...createForm });
   ui.toast("已存入草稿中心");
 }
 
-/* ---------- 从草稿中心恢复：?restoreDraft=<id> 灌回表单 ---------- */
+/** 恢复自草稿中心的草稿 id：保存成功后才删除，恢复本身不动草稿 */
+const restoredDraftId = ref("");
+
+/* ---------- 从草稿中心恢复：?restoreDraft=<id> 灌回表单（草稿保留，保存成功后才删） ---------- */
 
 onMounted(async () => {
   const draftId = String(route.query.restoreDraft ?? "");
-  if (!draftId) return;
+  if (!draftId) {
+    restoreMode.value = false;
+    return;
+  }
   const draft = getManualDraft(draftId);
-  if (!draft || draft.type !== "experience") return;
+  if (!draft || draft.type !== "experience") {
+    // 草稿不存在（已删/类型不符）：恢复隐藏，正常显示经验页
+    restoreMode.value = false;
+    return;
+  }
   if (!library.diaries.length) await library.refreshDiaries();
   Object.assign(createForm, {
     diaryId: "",
@@ -322,7 +357,7 @@ onMounted(async () => {
     tagsText: "",
     ...draft.payload,
   });
-  removeManualDraft(draftId);
+  restoredDraftId.value = draftId;
   showCreate.value = true;
   // 清掉 query，避免刷新时重复恢复
   router.replace({ query: { ...route.query, restoreDraft: undefined } });
@@ -363,6 +398,11 @@ async function create() {
       tags,
     });
     showCreate.value = false;
+    if (restoredDraftId.value) {
+      // 草稿已正式落库，删除草稿记录
+      removeManualDraft(restoredDraftId.value);
+      restoredDraftId.value = "";
+    }
     ui.toast("经验卡已创建");
     await library.refreshExperiences();
     router.push(`/experiences/${experience.id}`);

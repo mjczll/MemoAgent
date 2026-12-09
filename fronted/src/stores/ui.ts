@@ -27,6 +27,8 @@ export const useUiStore = defineStore("ui", {
     toasts: [] as ToastItem[],
     profile: { ...DEFAULT_PROFILE } as ProfileSettings,
     hydrated: false,
+    /** 恢复草稿模式（经验/知识弹窗浮于草稿中心背景上）：侧栏高亮草稿中心而非当前路由页 */
+    draftRestoreActive: false,
   }),
 
   getters: {

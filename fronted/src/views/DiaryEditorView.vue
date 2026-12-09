@@ -1,6 +1,6 @@
 <template>
   <div ref="rootEl" class="fade-in draft-page">
-    <span class="crumb" @click="goBack">← 返回</span>
+    <span class="crumb" @click="leaveEditor">← 返回</span>
 
     <!-- 页头：内容标题才是主标题，「写日记/编辑日记」降级为来源标识 -->
     <header class="draft-head">
@@ -231,7 +231,7 @@
         {{ saving ? "保存中…" : saveFailed ? "保存失败 · 内容已保留，可重试" : dirty ? "日记已修改 · 尚未保存" : "暂无未保存修改" }}
       </span>
       <span class="spacer" />
-      <button type="button" class="btn" :disabled="saving" @click="router.back()">取消</button>
+      <button type="button" class="btn" :disabled="saving" @click="leaveEditor">取消</button>
       <button type="button" class="btn primary" :disabled="!canSave" @click="save">
         {{ saving ? "保存中…" : savedFlash ? "已保存 ✓" : saveFailed ? "重试保存" : "保存" }}
       </button>
@@ -251,6 +251,20 @@
         </div>
       </template>
     </ModalDialog>
+
+    <!-- 离开确认：写日记（新建）时有内容先询问是否存为草稿；编辑已有日记只提示丢失风险 -->
+    <ModalDialog v-if="!isEdit" v-model="showCloseConfirm" title="是否保存为草稿？" variant="confirm" width="420px">
+      <p class="small" style="margin: 0">
+        这篇日记还没保存。可以先存为草稿（在草稿中心恢复继续填写），也可以放弃这些内容。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="showCloseConfirm = false">继续编辑</button>
+          <button class="btn sm" @click="discardDraft">不保存</button>
+          <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
@@ -259,6 +273,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { generateDiary, type ExperienceCandidate } from "@/api/diary";
+import { getManualDraft, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
 import { createExperience } from "@/api/experience";
 import { semanticSearch, type HitKind } from "@/api/search";
 import ModalDialog from "@/components/base/ModalDialog.vue";
@@ -594,6 +609,23 @@ onMounted(async () => {
   window.addEventListener("resize", resizeAutosize);
   await library.hydrate();
   if (!isEdit.value) {
+    // 从草稿中心恢复：?restoreDraft=<id> 灌回表单（草稿保留，保存成功后才删）
+    const draftId = String(route.query.restoreDraft ?? "");
+    const draft = draftId ? getManualDraft(draftId) : undefined;
+    if (draft && draft.type === "diary") {
+      const payload = draft.payload as Record<string, string>;
+      form.title = payload.title ?? "";
+      form.date = payload.date || todayISO();
+      form.summary = payload.summary ?? "";
+      form.content = payload.content ?? "";
+      tags.value = (payload.tags ?? "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      restoredDraftId.value = draftId;
+      // 清掉 query，避免刷新时重复恢复
+      router.replace({ query: { ...route.query, restoreDraft: undefined } });
+    }
     void nextTick(() => {
       baseline.value = takeSnapshot();
       resizeAutosize();
@@ -619,6 +651,61 @@ onMounted(async () => {
     resizeAutosize();
   });
 });
+
+/* ---------- 离开守卫：取消/返回时，新建模式有内容先询问是否存为草稿 ---------- */
+
+const showCloseConfirm = ref(false);
+/** 恢复自草稿中心的草稿 id：保存成功后才删除，恢复本身不动草稿 */
+const restoredDraftId = ref("");
+
+const editorHasContent = computed(
+  () => Boolean(form.title.trim() || form.summary.trim() || form.content.trim() || tags.value.length),
+);
+
+function leaveEditor() {
+  if (isEdit.value) {
+    // 编辑已有日记：日记本体已在库里，只提示未保存的修改
+    if (dirty.value && !window.confirm("有未保存的修改，确定离开？")) {
+      return;
+    }
+    goBack();
+    return;
+  }
+  if (editorHasContent.value) {
+    showCloseConfirm.value = true;
+    return;
+  }
+  goBack();
+}
+
+function discardDraft() {
+  showCloseConfirm.value = false;
+  // 从草稿中心恢复的：放弃后回到草稿中心；否则回日记列表
+  if (restoredDraftId.value) router.push("/drafts");
+  else goBack();
+  ui.toast("已放弃未保存的内容");
+}
+
+function saveAsDraft() {
+  showCloseConfirm.value = false;
+  const payload = {
+    title: form.title,
+    date: form.date,
+    summary: form.summary,
+    content: form.content,
+    tags: tags.value.join(","),
+  };
+  if (restoredDraftId.value) {
+    // 从草稿恢复后再存：覆盖原草稿，不产生重复条目，然后回草稿中心
+    updateManualDraft(restoredDraftId.value, "diary", form.title, payload);
+    ui.toast("已存入草稿中心");
+    router.push("/drafts");
+    return;
+  }
+  saveManualDraft("diary", form.title, payload);
+  goBack();
+  ui.toast("已存入草稿中心");
+}
 
 /* ---------- AI 整理：有未保存修改时先确认覆盖风险 ---------- */
 
@@ -721,6 +808,11 @@ async function save() {
         experienceIds,
         relatedDiaryIds,
       });
+    }
+    if (!isEdit.value && restoredDraftId.value) {
+      // 草稿已正式落库，删除草稿记录
+      removeManualDraft(restoredDraftId.value);
+      restoredDraftId.value = "";
     }
     try {
       await saveSelectedExperiences(id);
