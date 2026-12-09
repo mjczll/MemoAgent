@@ -9,7 +9,7 @@ import java.util.List;
 
 public final class GenerationSanitizer {
 
-    static final String DEFAULT_DOMAIN = "项目开发";
+    static final String DEFAULT_DOMAIN = "未分类";
     private static final String DEFAULT_CATEGORY = "未分类";
     private static final String PENDING = "待补充";
     private static final int MAX_EXPERIENCES = 3;

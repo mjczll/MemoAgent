@@ -27,11 +27,11 @@ public class SpringAiDiaryGenerationModel implements DiaryGenerationModel {
 
     @Override
     public DiaryGeneration generate(String source) {
-        return chatClient.prompt()
+        return ModelCallRetry.call("日记 AI 整理", () -> chatClient.prompt()
                 .system(diaryPrompt + "\n\n" + knowledgePrompt)
                 .user(source)
                 .call()
-                .entity(DiaryGeneration.class);
+                .entity(DiaryGeneration.class));
     }
 
     @Override
@@ -43,10 +43,10 @@ public class SpringAiDiaryGenerationModel implements DiaryGenerationModel {
                 正文：
                 %s
                 """.formatted(title == null ? "" : title, content == null ? "" : content);
-        return chatClient.prompt()
+        return ModelCallRetry.call("经验 AI 提炼", () -> chatClient.prompt()
                 .system(experiencePrompt + "\n\n" + knowledgePrompt)
                 .user(user)
                 .call()
-                .entity(ExperienceExtraction.class);
+                .entity(ExperienceExtraction.class));
     }
 }
