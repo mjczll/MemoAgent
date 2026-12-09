@@ -58,6 +58,25 @@
         <button class="btn primary sm" @click="router.push('/')">去开始一次对话</button>
       </EmptyState>
     </div>
+
+    <!-- 删除草稿确认：AI / 手动草稿统一弹窗确认，防误触 -->
+    <ModalDialog v-model="deleteOpen" title="删除这份草稿？" variant="confirm" width="420px">
+      <p class="small" style="margin: 0">
+        {{
+          deleteTarget?.kind === "ai"
+            ? `删除草稿「${deleteTarget.title}」？对话记录会保留，但这份草稿内容不可恢复。`
+            : `删除草稿「${deleteTarget?.title}」？删除后不可恢复。`
+        }}
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="deleteOpen = false">取消</button>
+          <button class="btn danger sm" :disabled="deleting" @click="confirmRemove">
+            {{ deleting ? "删除中…" : "删除" }}
+          </button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
@@ -69,9 +88,15 @@ import { discardConversationDraft } from "@/api/conversation";
 import { useConversationStore } from "@/stores/conversation";
 import type { ConversationListItem } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
+import ModalDialog from "@/components/base/ModalDialog.vue";
 import { relative } from "@/lib/format";
 import { AUTO_REVIEW_TITLE_PREFIX } from "@/lib/constants";
-import { listManualDrafts, removeManualDraft, type ManualDraft } from "@/lib/manualDrafts";
+import {
+  listManualDrafts,
+  removeManualDraft,
+  type ManualDraft,
+  type ManualDraftType,
+} from "@/lib/manualDrafts";
 import { useUiStore } from "@/stores/ui";
 
 const router = useRouter();
@@ -161,24 +186,38 @@ function open(item: DraftRow) {
   });
 }
 
-async function remove(item: DraftRow) {
-  if (item.kind === "ai") {
-    // AI 草稿：丢掉草稿内容但保留对话本身，弹一次确认防误触
-    if (!window.confirm(`删除草稿「${item.title}」？对话记录会保留，但这份草稿内容不可恢复。`)) {
-      return;
-    }
-    try {
+/** 删除确认弹窗：AI / 手动草稿统一先确认再删 */
+const deleteOpen = ref(false);
+const deleteTarget = ref<DraftRow | null>(null);
+const deleting = ref(false);
+
+function remove(item: DraftRow) {
+  deleteTarget.value = item;
+  deleteOpen.value = true;
+}
+
+async function confirmRemove() {
+  const item = deleteTarget.value;
+  if (!item || deleting.value) return;
+  deleting.value = true;
+  try {
+    if (item.kind === "ai") {
+      // AI 草稿：丢掉草稿内容但保留对话本身
       await discardConversationDraft(item.id);
       ui.toast("草稿已删除，对话已保留");
       await load(true);
-    } catch (err) {
-      ui.toast(errorMessage(err, "删除失败"), "error");
+    } else {
+      removeManualDraft(item.id);
+      loadManual();
+      ui.toast("草稿已删除");
     }
-    return;
+    deleteOpen.value = false;
+    deleteTarget.value = null;
+  } catch (err) {
+    ui.toast(errorMessage(err, "删除失败"), "error");
+  } finally {
+    deleting.value = false;
   }
-  removeManualDraft(item.id);
-  loadManual();
-  ui.toast("草稿已删除");
 }
 
 async function load(silent = false) {
