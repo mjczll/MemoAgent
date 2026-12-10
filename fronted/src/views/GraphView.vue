@@ -620,7 +620,7 @@ watch(currentSettings, (value) => {
 watch(colorGroups, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch([typeFilter, orphansOnly, edgeFilter], () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch(searchQuery, (q) => search(q));
-watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(50, true), 300); focusLocalNode(); });
+watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(50), 300); focusLocalNode(); });
 watch([isLocal, localId, localDepth, domain], () => { void loadGraph(); });
 
 /* ---- Mount ---- */
@@ -638,10 +638,10 @@ onMounted(async () => {
   const d = buildInput();
   setData(d.nodes, d.edges);
   focusLocalNode();
-  // 初始几次 fitView 让图居中：全部瞬时生效，不播放「节点缩到正常大小」的动画
-  fitView(50, true);
-  setTimeout(() => fitView(50, true), 500);
-  setTimeout(() => fitView(50, true), 1000);
+  // 初始几次 fitView 让图居中：带相机飞行动画（用户反馈动效是预期行为，勿传 instant）
+  fitView(50);
+  setTimeout(() => fitView(50), 500);
+  setTimeout(() => fitView(50), 1000);
 });
 
 onBeforeUnmount(() => {
