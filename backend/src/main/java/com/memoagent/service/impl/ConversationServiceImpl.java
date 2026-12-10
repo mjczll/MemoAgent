@@ -615,6 +615,43 @@ public class ConversationServiceImpl implements ConversationService {
         return detail(conversation);
     }
 
+    /**
+     * 保存草稿修改：applyEdits 合并表单字段 + 知识候选全量替换（删除的候选不再回写），
+     * 只更新 draft_json，不建任何资产、状态保持 DRAFTED。与 commit 共用同一份载荷结构。
+     */
+    @Override
+    @Transactional
+    public ConversationDetailVO updateDraft(Long id, ConversationCommitRequest request) {
+        Conversation conversation = requireOwned(id);
+        if (COMMITTED.equals(conversation.getStatus())) {
+            throw BusinessException.badRequest("草稿已提交，不能再保存修改");
+        }
+        StoredDraft draft = readDraft(conversation.getDraftJson());
+        if (draft == null) {
+            throw BusinessException.badRequest("这次对话没有可保存的草稿");
+        }
+        applyEdits(draft, request);
+        if (request != null && request.getKnowledgeDrafts() != null) {
+            List<StoredKnowledgeCandidate> candidates = new ArrayList<>();
+            for (KnowledgeDraftRequest item : request.getKnowledgeDrafts()) {
+                if (item == null || !StringUtils.hasText(item.getTitle()) || !StringUtils.hasText(item.getContent())) {
+                    continue;
+                }
+                StoredKnowledgeCandidate candidate = new StoredKnowledgeCandidate();
+                candidate.setTitle(item.getTitle().trim());
+                candidate.setDomain(item.getDomain());
+                candidate.setCategory(item.getCategory());
+                candidate.setSummary(item.getSummary());
+                candidate.setContent(item.getContent());
+                candidates.add(candidate);
+            }
+            draft.setKnowledgeCandidates(candidates);
+        }
+        conversation.setDraftJson(writeJson(draft));
+        touch(conversation);
+        return detail(conversation);
+    }
+
     @Override
     @Transactional
     public CommitResult commit(Long id, ConversationCommitRequest request) {
@@ -858,7 +895,7 @@ public class ConversationServiceImpl implements ConversationService {
         experienceRequest.setDomain(draft.getDomain());
         experienceRequest.setTags(draft.getTags());
         experienceRequest.setKnowledgeIds(mergedIds(acceptedKnowledgeIds(messages), request == null ? null : request.getKnowledgeIds()));
-        experienceRequest.setNewKnowledge(mergedKnowledge(acceptedSupplements(messages), request));
+        experienceRequest.setNewKnowledge(mergedKnowledge(supplementDrafts(messages), request));
         ExperienceDetailVO experience = experienceService.create(experienceRequest);
         experienceService.attachToDiary(diary.getId(), request == null ? null : request.getExperienceIds());
 
@@ -901,14 +938,14 @@ public class ConversationServiceImpl implements ConversationService {
             experienceRequest.setDomain(draft.getDomain());
             experienceRequest.setTags(draft.getTags());
             experienceRequest.setKnowledgeIds(mergedIds(acceptedKnowledgeIds(messages), request == null ? null : request.getKnowledgeIds()));
-            experienceRequest.setNewKnowledge(mergedKnowledge(acceptedSupplements(messages), request));
+            experienceRequest.setNewKnowledge(mergedKnowledge(supplementDrafts(messages), request));
             ExperienceDetailVO experience = experienceService.create(experienceRequest);
             experienceService.attachToDiary(diary.getId(), request == null ? null : request.getExperienceIds());
             result.setExperienceId(experience.getId());
             result.setKnowledgeIds(experience.getKnowledgeIds());
         } else {
             // 无经验载体：用户同意写入的知识候选直接落知识库（独立条目），已有经验仍可挂到日记
-            for (KnowledgeDraftRequest knowledgeDraft : mergedKnowledge(acceptedSupplements(messages), request)) {
+            for (KnowledgeDraftRequest knowledgeDraft : mergedKnowledge(supplementDrafts(messages), request)) {
                 KnowledgeCreateRequest create = new KnowledgeCreateRequest();
                 create.setTitle(knowledgeDraft.getTitle());
                 create.setCategory(knowledgeDraft.getCategory());
@@ -925,9 +962,9 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private CommitResult commitSupplements(List<ConversationMessage> messages, ConversationCommitRequest request) {
-        List<KnowledgeDraftRequest> drafts = mergedKnowledge(acceptedSupplements(messages), request);
+        List<KnowledgeDraftRequest> drafts = mergedKnowledge(supplementDrafts(messages), request);
         if (drafts.isEmpty()) {
-            throw BusinessException.badRequest("没有你同意写入的内容");
+            throw BusinessException.badRequest("没有要写入的知识内容");
         }
         CommitResult result = new CommitResult();
         for (KnowledgeDraftRequest draft : drafts) {
@@ -962,10 +999,16 @@ public class ConversationServiceImpl implements ConversationService {
         return chosen;
     }
 
+    /**
+     * 知识候选合并：确认环节已移到整理草稿页——request 显式带 knowledgeDrafts 时
+     * 以它为准（全量替换语义，草稿页勾选编辑后的最终列表）；未带时回落到消息里的
+     * 模型补充候选（兼容旧客户端 / 直接调 API 的场景）。
+     */
     private List<KnowledgeDraftRequest> mergedKnowledge(List<KnowledgeDraftRequest> fromMessages, ConversationCommitRequest request) {
-        List<KnowledgeDraftRequest> merged = new ArrayList<>(fromMessages);
-        merged.addAll(chosenKnowledge(request));
-        return merged;
+        if (request != null && request.getKnowledgeDrafts() != null) {
+            return chosenKnowledge(request);
+        }
+        return fromMessages;
     }
 
     private List<Long> acceptedKnowledgeIds(List<ConversationMessage> messages) {
@@ -991,14 +1034,48 @@ public class ConversationServiceImpl implements ConversationService {
         return new ArrayList<>(ids);
     }
 
-    private List<KnowledgeDraftRequest> acceptedSupplements(List<ConversationMessage> messages) {
+    /**
+     * 知识候选双来源合并：整理时判出的草稿候选（draft_json 里的 knowledgeCandidates）
+     * + 消息里的模型补充。草稿候选在前，按归一化标题去重，避免同一主题出现两条。
+     */
+    private List<KnowledgeDraftRequest> mergedCandidateDrafts(List<KnowledgeDraftRequest> fromMessages, StoredDraft draft) {
+        List<KnowledgeDraftRequest> merged = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (draft != null && draft.getKnowledgeCandidates() != null) {
+            for (StoredKnowledgeCandidate candidate : draft.getKnowledgeCandidates()) {
+                if (candidate == null || !seen.add(normalizeCandidateTitle(candidate.getTitle()))) {
+                    continue;
+                }
+                KnowledgeDraftRequest request = new KnowledgeDraftRequest();
+                request.setTitle(candidate.getTitle());
+                request.setCategory(candidate.getCategory());
+                request.setDomain(candidate.getDomain());
+                request.setSummary(candidate.getSummary());
+                request.setContent(candidate.getContent());
+                request.setTags(candidate.getTags());
+                merged.add(request);
+            }
+        }
+        for (KnowledgeDraftRequest request : fromMessages) {
+            if (seen.add(normalizeCandidateTitle(request.getTitle()))) {
+                merged.add(request);
+            }
+        }
+        return merged;
+    }
+
+    private String normalizeCandidateTitle(String title) {
+        return title == null ? "" : title.replaceAll("\\s+", "").toLowerCase();
+    }
+
+    private List<KnowledgeDraftRequest> supplementDrafts(List<ConversationMessage> messages) {
         List<KnowledgeDraftRequest> drafts = new ArrayList<>();
         for (ConversationMessage message : messages) {
             if (!TurnSanitizer.SUPPLEMENT.equals(message.getKind())) {
                 continue;
             }
             MessagePayload payload = readPayload(message.getPayloadJson());
-            if (!ACCEPT.equals(payload.getChoice()) || payload.getSupplement() == null) {
+            if (payload.getSupplement() == null) {
                 continue;
             }
             MessagePayload.SupplementPayload supplement = payload.getSupplement();
@@ -1007,7 +1084,7 @@ public class ConversationServiceImpl implements ConversationService {
             draft.setDomain(supplement.getDomain());
             draft.setCategory(supplement.getCategory());
             draft.setSummary(supplement.getSummary());
-            String note = "来自对话中的模型补充，经你确认后写入。";
+            String note = "来自对话中的模型补充，在整理草稿页确认后写入。";
             String content = supplement.getContent() == null ? "" : supplement.getContent();
             draft.setContent(content.contains(note) ? content : content + "\n\n" + note);
             drafts.add(draft);
@@ -1290,7 +1367,8 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setId(conversation.getId());
         vo.setTitle(conversation.getTitle());
         vo.setStatus(conversation.getStatus());
-        vo.setDraft(readDraft(conversation.getDraftJson()));
+        StoredDraft storedDraft = readDraft(conversation.getDraftJson());
+        vo.setDraft(storedDraft);
         vo.setCommittedDiaryId(conversation.getCommittedDiaryId());
         vo.setBranchParentId(conversation.getBranchParentId());
         vo.setBranchPointMessageId(conversation.getBranchPointMessageId());
@@ -1300,9 +1378,13 @@ public class ConversationServiceImpl implements ConversationService {
             vo.setBranchParentTitle(parent == null ? null : parent.getTitle());
         }
         vo.setUpdatedAt(conversation.getUpdatedAt());
+        List<ConversationMessage> allMessages = messages(conversation.getId());
         if (includeMessages) {
-            vo.setMessages(messages(conversation.getId()).stream().map(this::toMessage).toList());
+            vo.setMessages(allMessages.stream().map(this::toMessage).toList());
         }
+        // 知识候选随详情下发：草稿页「知识关联」区的提炼来源，确认环节在草稿页完成。
+        // 双来源合并：整理时判出的草稿候选 + 消息里的模型补充（历史上草稿候选从未露出，属于补漏）
+        vo.setKnowledgeDrafts(mergedCandidateDrafts(supplementDrafts(allMessages), storedDraft));
         // 「相关记录」召回已拆到 related(id) 独立端点：语义检索要过一次 embedding，
         // 留在这里会把详情首屏拖慢一个数量级，前端异步补齐面板。
         return vo;

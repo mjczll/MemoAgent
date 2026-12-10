@@ -45,6 +45,16 @@ const conversations = useConversationStore();
 const railOpen = ref(false);
 const railCollapsed = ref(false);
 
+// 折叠状态同步到 body：弹窗遮罩（teleport 到 body）靠 body.shell--collapsed
+// 拿到折叠后的 --rail-w，才能与主区内容一样跟随侧栏开合偏移
+watch(
+  railCollapsed,
+  (value) => {
+    document.body.classList.toggle("shell--collapsed", value);
+  },
+  { immediate: true },
+);
+
 /** 与 app.css 的抽屉断点一致：窄屏下侧栏只有抽屉形态，没有「折叠成图标栏」 */
 const mobileMq = window.matchMedia("(max-width: 860px)");
 

@@ -2,6 +2,7 @@ package com.memoagent.vo;
 
 import com.memoagent.conversation.RecallHit;
 import com.memoagent.conversation.StoredDraft;
+import com.memoagent.dto.KnowledgeDraftRequest;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -33,4 +34,7 @@ public class ConversationDetailVO {
     private List<ConversationMessageVO> messages = new ArrayList<>();
 
     private List<RecallHit> related = new ArrayList<>();
+
+    /** 对话中 AI 提议的全部知识候选（草稿页「知识关联」区的提炼来源，确认环节在草稿页完成） */
+    private List<KnowledgeDraftRequest> knowledgeDrafts = new ArrayList<>();
 }

@@ -60,8 +60,8 @@ export function useGraphEngine(opts: UseGraphEngineOptions = {}) {
     engine.value?.search(q);
   }
 
-  function fitView(pad?: number): void {
-    engine.value?.fitView(pad);
+  function fitView(pad?: number, instant?: boolean): void {
+    engine.value?.fitView(pad, instant);
   }
 
   function zoomBy(factor: number, cx?: number, cy?: number): void {

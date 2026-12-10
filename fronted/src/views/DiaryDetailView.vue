@@ -12,7 +12,6 @@
           <h1 class="h1" style="margin-bottom: 8px">{{ diary.title }}</h1>
           <div class="row wrap small faint">
             <span>{{ diary.date }}</span>
-            <span>·</span>
             <span>{{ originLabel(diary.origin) }}</span>
           </div>
           <div class="tags" style="margin-top: 10px">
@@ -69,16 +68,20 @@
           <div class="panel-body stack" style="gap: 10px">
             <div>
               <div class="small faint" style="margin-bottom: 6px">经验卡 · {{ experiences.length }}</div>
-              <div
+              <button
                 v-for="item in experiences"
                 :key="item.id"
-                class="kv-item"
-                style="cursor: pointer; margin-bottom: 8px"
+                type="button"
+                class="related-row"
+                style="margin-bottom: 8px"
                 @click="router.push(`/experiences/${item.id}`)"
               >
-                <span>经验</span>
-                <p>{{ item.title }}</p>
-              </div>
+                <span class="related-text">
+                  <span class="related-title">{{ item.title }}</span>
+                  <span class="related-sub"><span class="related-kind">经验</span>{{ item.lesson || "暂无内容摘要" }}</span>
+                </span>
+                <span class="related-open" aria-hidden="true">↗</span>
+              </button>
               <p v-if="!experiences.length" class="small faint">还没有提炼出经验卡。</p>
               <div v-if="autoCandidates.length" style="margin: 4px 0 8px">
                 <div class="small faint" style="margin-bottom: 6px">
@@ -148,16 +151,20 @@
               <div class="small faint" style="margin-bottom: 6px">
                 知识 · {{ knowledges.length }}
               </div>
-              <div
+              <button
                 v-for="item in knowledges"
                 :key="item.id"
-                class="kv-item"
-                style="cursor: pointer; margin-bottom: 8px"
+                type="button"
+                class="related-row"
+                style="margin-bottom: 8px"
                 @click="router.push(`/knowledge/${item.id}`)"
               >
-                <span>{{ item.domain }} · {{ item.category }}</span>
-                <p>{{ item.title }}</p>
-              </div>
+                <span class="related-text">
+                  <span class="related-title">{{ item.title }}</span>
+                  <span class="related-sub"><span class="related-kind">知识</span>{{ item.summary || "暂无内容摘要" }}</span>
+                </span>
+                <span class="related-open" aria-hidden="true">↗</span>
+              </button>
               <p v-if="!knowledges.length" class="small faint">还没有知识。</p>
             </div>
           </div>
@@ -182,7 +189,7 @@
 
     <ModalDialog v-model="confirmDelete" title="删除这篇日记？" width="460px">
       <p class="small" style="margin: 0">
-        将删除《{{ diary.title }}》，同时移除由它提炼出的经验卡（关联知识条目会保留）。该操作不可撤销。
+        将删除《{{ diary.title }}》，同时移除由它提炼出的经验卡，以及仅被这篇日记经验卡引用的知识（被其它日记共享的知识会保留）。该操作不可撤销。
       </p>
       <template #foot>
         <div class="row" style="justify-content: flex-end; width: 100%">
@@ -457,3 +464,72 @@ function originLabel(origin: string) {
   return "手动记录";
 }
 </script>
+
+<style scoped>
+/* 沉淀面板的经验/知识行：与草稿页相关记录同构——浅底圆角块、标题独占一行、第二行类型前缀+摘要 */
+.related-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.related-row:hover {
+  background: var(--hover);
+}
+
+.related-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.related-title {
+  display: block;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.related-sub {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--faint);
+  line-height: 1.6;
+}
+
+.related-kind {
+  color: var(--mute);
+  font-size: 11px;
+  margin-right: 8px;
+}
+
+/* hover 显形的详情入口（ref-pill 哲学：默认安静，交互时显形） */
+.related-open {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  color: var(--mute);
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 2px;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.related-row:hover .related-open {
+  opacity: 1;
+}
+</style>

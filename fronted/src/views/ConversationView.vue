@@ -63,13 +63,7 @@
               </button>
             </template>
 
-            <div v-if="message.payload?.supplement" class="row" style="gap: 8px">
-              <template v-if="!message.payload?.choice">
-                <button type="button" class="btn sm primary" @click="choose(message.id, 'accept')">写入知识库</button>
-                <button type="button" class="btn sm" @click="choose(message.id, 'skip')">先不写</button>
-              </template>
-              <span v-else class="small faint">{{ message.payload.choice === "accept" ? "已同意写入" : "不写入" }}</span>
-            </div>
+            <!-- 知识确认已移到整理草稿页「知识关联」区：对话流里的补充只作内容展示，不再要求点同意 -->
 
             <!-- 知识候选：流内只留一行胶囊，清单进右侧抽屉（与引用胶囊同一语言） -->
             <button
@@ -252,7 +246,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { isAbortError } from "@/api/conversation";
-import type { ConversationMessage, ConversationRef } from "@/api/conversation";
+import type { ConversationLink, ConversationMessage, ConversationPayload, ConversationRef } from "@/api/conversation";
+
+/** 知识候选行的完整状态机：pending 是后端链路的初始态，linking/failed 是前端瞬态 */
+type KnowledgeLinkState = "pending" | "linking" | "linked" | "skipped" | "failed";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
 import MessageRail from "@/components/chat/MessageRail.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
@@ -453,8 +450,8 @@ const knowledgeRows = computed(() => {
     messages.value.find((message) => message.id === knowledgeSourceId.value)?.payload?.links ?? [];
   return links.map((link) => {
     const key = `${knowledgeSourceId.value}:${link.knowledgeId}`;
-    const transient = linkStatus.value[key];
-    const state =
+    const transient = linkStatus.value[key] as KnowledgeLinkState | undefined;
+    const state: KnowledgeLinkState =
       transient ?? (link.choice === "accept" ? "linked" : link.choice === "skip" ? "skipped" : "pending");
     return { ...link, key, state };
   });
@@ -466,8 +463,8 @@ const knowledgePendingCount = computed(() =>
   ).length,
 );
 
-/** 胶囊文案：待处理数量驱动四种说法 */
-function linkSummary(message: ConversationMessage) {
+/** 胶囊文案：待处理数量驱动四种说法（入参是 messages computed 映射后的行，role 已是 "ai"） */
+function linkSummary(message: { payload?: ConversationPayload | null }) {
   const links = message.payload?.links ?? [];
   const pending = links.filter((link) => !link.choice).length;
   const linked = links.filter((link) => link.choice === "accept").length;
@@ -695,14 +692,6 @@ async function organize() {
     ui.toast(errorMessage(error, "整理失败"), "error");
   } finally {
     drafting.value = false;
-  }
-}
-
-async function choose(messageId: number, choice: "accept" | "skip", knowledgeId?: number) {
-  try {
-    await store.choose(messageId, choice, knowledgeId);
-  } catch (error) {
-    ui.toast(errorMessage(error, "选择没有保存"), "error");
   }
 }
 

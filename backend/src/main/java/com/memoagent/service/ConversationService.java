@@ -87,5 +87,11 @@ public interface ConversationService {
 
     ConversationDetailVO draft(Long id);
 
+    /**
+     * 保存草稿修改：把草稿页的手动编辑（标题/正文/标签/经验四件套/知识候选）写回 draft_json，
+     * 不生成任何资产，状态保持待确认。载荷与 commit 相同（前端同一份表单数据两处复用）。
+     */
+    ConversationDetailVO updateDraft(Long id, ConversationCommitRequest request);
+
     CommitResult commit(Long id, ConversationCommitRequest request);
 }

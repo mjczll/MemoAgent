@@ -28,21 +28,21 @@
         <div v-else-if="!todos.length" class="todo-body todo-faint">暂无待办</div>
 
         <template v-else>
-          <!-- 草稿待确认：整行可点，跳草稿中心 -->
+          <!-- 待办逐条展示：草稿中心的每份草稿一条，可点击直达；周回顾 / 重建为状态条目 -->
           <button
-            v-for="item in todos"
-            :key="item.type"
+            v-for="(item, index) in todos"
+            :key="`${item.type}-${index}`"
             type="button"
             class="todo-item"
-            :class="{ clickable: item.type === 'drafts' }"
-            @click="item.type === 'drafts' ? goDrafts() : undefined"
+            :class="{ clickable: Boolean(item.target) }"
+            @click="openTodo(item)"
           >
             <span class="todo-dot" :class="item.type" />
             <span class="todo-main">
               <span class="todo-title">{{ item.title }}</span>
               <span class="todo-desc">
                 {{ item.description }}
-                <template v-if="item.scheduledAt"> · {{ formatTime(item.scheduledAt) }}</template>
+                <template v-if="item.scheduledAt">，{{ formatTime(item.scheduledAt) }}</template>
               </span>
               <span v-if="item.type === 'weekly-review'" class="todo-action-row">
                 <button
@@ -63,7 +63,7 @@
                 </button>
               </span>
             </span>
-            <span v-if="item.type === 'drafts'" class="todo-go">›</span>
+            <span v-if="item.target" class="todo-go">›</span>
           </button>
         </template>
       </div>
@@ -76,10 +76,15 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { fetchTodos, subscribeTodos } from "@/api/todos";
-import { generateWeeklyReview } from "@/api/conversation";
+import { generateWeeklyReview, listConversations } from "@/api/conversation";
 import { reindexVector } from "@/api/vector";
+import { listManualDrafts } from "@/lib/manualDrafts";
+import { relative } from "@/lib/format";
 import { useUiStore } from "@/stores/ui";
 import type { TodoItem } from "@/types";
+
+/** 本地扩展：可直达的待办带 target 路径（草稿中心逐条草稿） */
+type TodoRow = TodoItem & { target?: string };
 
 const route = useRoute();
 const router = useRouter();
@@ -90,15 +95,47 @@ const open = ref(false);
 const loading = ref(false);
 const loadedOnce = ref(false);
 const error = ref("");
-const todos = ref<TodoItem[]>([]);
+const todos = ref<TodoRow[]>([]);
 const generating = ref(false);
 const reindexing = ref(false);
+
+/** 草稿中心的全部草稿逐条生成待办：AI 对话草稿（后端）+ 手动草稿（localStorage，后端看不到） */
+async function draftTodos(): Promise<TodoRow[]> {
+  const [sessionsResult, manual] = await Promise.all([
+    listConversations().catch(() => []),
+    Promise.resolve(listManualDrafts()),
+  ]);
+  return [
+    ...sessionsResult
+      .filter((s) => s.status === "drafted")
+      .map((s) => ({
+        type: "drafts" as const,
+        title: s.title || "未命名草稿",
+        description: `AI 生成的草稿，${relative(s.updatedAt)}更新`,
+        target: `/diaries/draft/${s.id}`,
+      })),
+    ...manual.map((d) => ({
+      type: "drafts" as const,
+      title: d.title || "未命名日记",
+      description: `手动草稿，来自写日记，${relative(d.savedAt)}保存`,
+      target: `/diaries/new?restoreDraft=${d.id}`,
+    })),
+  ];
+}
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
   try {
     const previous = todos.value;
-    const next = await fetchTodos();
+    const [serverResult, draftsResult] = await Promise.allSettled([fetchTodos(), draftTodos()]);
+    const serverTodos = serverResult.status === "fulfilled" ? serverResult.value : null;
+    const drafts = draftsResult.status === "fulfilled" ? draftsResult.value : [];
+    if (serverTodos === null) throw new Error("待办接口不可用");
+    // 后端的草稿汇总条目替换成逐条草稿（手动草稿后端看不到，只能前端合并）
+    const next: TodoRow[] = [
+      ...serverTodos.filter((item) => item.type !== "drafts"),
+      ...drafts,
+    ];
     // 重建完成提示：运行中的条目消失了（也没有变成失败条目），说明这次跑完了
     if (
       previous.some((item) => item.type === "reindex") &&
@@ -121,9 +158,11 @@ function toggle() {
   if (open.value) load();
 }
 
-function goDrafts() {
+/** 可直达的待办（草稿）点击进入对应草稿页；无 target 的条目只是状态展示 */
+function openTodo(item: TodoRow) {
+  if (!item.target) return;
   open.value = false;
-  router.push("/drafts");
+  router.push(item.target);
 }
 
 async function generateReview() {

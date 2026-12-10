@@ -84,6 +84,8 @@ export interface ConversationDetail {
   updatedAt: string;
   messages: ConversationMessage[];
   related?: RecallHit[];
+  /** 对话中 AI 提议的全部知识候选（草稿页「知识关联」区的提炼来源） */
+  knowledgeDrafts?: ConversationSupplement[];
 }
 
 export interface ConversationListItem {
@@ -437,10 +439,38 @@ export function commitConversation(
     knowledgeIds?: number[];
     experienceIds?: number[];
     relatedDiaryIds?: number[];
+    /** 草稿页「知识提炼」确认后的新知识列表：显式提供时后端全量替换（不再回落对话内候选） */
+    knowledgeDrafts?: ConversationSupplement[];
   },
 ): Promise<CommitResult> {
   return request<CommitResult>(`/api/conversations/${id}/commit`, {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 保存草稿修改：载荷与 commit 相同，但只写回草稿本身，不生成日记/知识 */
+export function updateConversationDraft(
+  id: number | string,
+  payload: {
+    title?: string;
+    date?: string;
+    summary?: string;
+    content?: string;
+    domain?: string;
+    tags?: string[];
+    problem?: string;
+    cause?: string;
+    solution?: string;
+    lesson?: string;
+    knowledgeIds?: number[];
+    experienceIds?: number[];
+    relatedDiaryIds?: number[];
+    knowledgeDrafts?: ConversationSupplement[];
+  },
+): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/api/conversations/${id}/draft`, {
+    method: "PUT",
     body: JSON.stringify(payload),
   });
 }

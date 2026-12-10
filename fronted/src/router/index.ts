@@ -33,19 +33,19 @@ const routes: RouteRecordRaw[] = [
     path: "/diaries/new",
     name: "diary-new",
     component: () => import("@/views/DiaryEditorView.vue"),
-    meta: { title: "写日记", crumb: "日记 / 新建" },
+    meta: { title: "写日记", crumb: "日记 / 新建", width: "wide" },
   },
   {
     path: "/diaries/draft/:id",
     name: "diary-draft",
     component: () => import("@/views/DiaryDraftView.vue"),
-    meta: { title: "采访草稿", crumb: "日记 / 采访草稿" },
+    meta: { title: "采访草稿", crumb: "日记 / 采访草稿", width: "wide" },
   },
   {
     path: "/diaries/:id/edit",
     name: "diary-edit",
     component: () => import("@/views/DiaryEditorView.vue"),
-    meta: { title: "编辑日记", crumb: "日记 / 编辑" },
+    meta: { title: "编辑日记", crumb: "日记 / 编辑", width: "wide" },
   },
   {
     path: "/diaries/:id",

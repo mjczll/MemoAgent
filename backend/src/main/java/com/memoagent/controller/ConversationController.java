@@ -168,6 +168,14 @@ public class ConversationController {
         return Result.ok(conversationService.draft(id));
     }
 
+    /** 保存草稿修改：只写回草稿内容本身，不生成日记/知识，状态保持待确认 */
+    @PutMapping("/{id}/draft")
+    public Result<ConversationDetailVO> updateDraft(
+            @PathVariable Long id,
+            @RequestBody(required = false) ConversationCommitRequest request) {
+        return Result.ok(conversationService.updateDraft(id, request));
+    }
+
     /** 丢弃草稿：清空草稿内容、对话回到进行中；消息与对话本身保留 */
     @DeleteMapping("/{id}/draft")
     public Result<ConversationDetailVO> discardDraft(@PathVariable Long id) {

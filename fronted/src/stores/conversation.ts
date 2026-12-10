@@ -12,6 +12,7 @@ import {
   listConversations,
   isAbortError,
   pinConversation,
+  updateConversationDraft,
   regenerateConversation,
   renameConversation,
   resumeConversationStream,
@@ -22,6 +23,7 @@ import {
   type ConversationDetail,
   type ConversationListItem,
   type ConversationMessage,
+  type ConversationSupplement,
 } from "@/api/conversation";
 
 /** 后端还没生成出标题时的占位，与 ConversationTitleService.PLACEHOLDER 保持一致 */
@@ -146,7 +148,7 @@ export const useConversationStore = defineStore("conversation", {
       // 新对话只有这一条本地消息，没有更早的历史可翻
       this.hasMore = false;
       this.sessions = [
-        { id: created.id, title, status: "active", updatedAt: now },
+        { id: created.id, title, status: "active", pinned: false, updatedAt: now },
         ...this.sessions.filter((item) => item.id !== created.id),
       ];
       // 控制器与 sending 交给 streamInto 处理：首页此刻可能还有另一条对话在跑
@@ -330,6 +332,30 @@ export const useConversationStore = defineStore("conversation", {
       return this.current;
     },
 
+    /** 保存草稿页的手动修改：只写回草稿本身（仍留在草稿中心），不生成任何资产 */
+    async updateDraft(payload: {
+      title?: string;
+      date?: string;
+      summary?: string;
+      content?: string;
+      domain?: string;
+      tags?: string[];
+      problem?: string;
+      cause?: string;
+      solution?: string;
+      lesson?: string;
+      knowledgeIds?: number[];
+      experienceIds?: number[];
+      relatedDiaryIds?: number[];
+      knowledgeDrafts?: ConversationSupplement[];
+    }) {
+      if (!this.current) {
+        throw new Error("没有正在进行的对话");
+      }
+      this.applyDetail(await updateConversationDraft(this.current.id, payload));
+      await this.refresh();
+    },
+
     async commit(payload: {
       title?: string;
       date?: string;
@@ -344,6 +370,7 @@ export const useConversationStore = defineStore("conversation", {
       knowledgeIds?: number[];
       experienceIds?: number[];
       relatedDiaryIds?: number[];
+      knowledgeDrafts?: ConversationSupplement[];
     }): Promise<CommitResult> {
       if (!this.current) {
         throw new Error("没有正在进行的对话");

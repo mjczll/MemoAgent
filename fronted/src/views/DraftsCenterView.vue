@@ -7,7 +7,7 @@
           {{
             error
               ? "后端数据不可用，列表未加载。"
-              : `AI 生成的草稿确认提交后才会保存为日记 / 经验 / 知识；也包括新建经验 / 知识时手动保存的草稿，点击可恢复继续填写。`
+              : `AI 生成的草稿确认提交后才会保存为日记 / 经验 / 知识；写日记时误关保存的草稿也在这里，点击可恢复继续填写。`
           }}
         </p>
       </div>
@@ -53,7 +53,7 @@
         v-if="!loading && !error && !merged.length"
         icon="✓"
         title="没有待确认的草稿"
-        hint="采访或复盘整理后生成的草稿会出现在这里；写日记、新建经验 / 知识时取消或误关也可保存为草稿。"
+        hint="采访或复盘整理后生成的草稿会出现在这里；写日记时取消或误关也可保存为草稿。"
       >
         <button class="btn primary sm" @click="router.push('/')">去开始一次对话</button>
       </EmptyState>
@@ -152,14 +152,9 @@ const merged = computed<DraftRow[]>(() => {
       title: d.title,
       time: `${relative(d.savedAt)}保存`,
       sortKey: d.savedAt,
-      badge: d.type === "experience" ? "经验" : d.type === "knowledge" ? "知识" : "日记",
+      badge: "日记",
       accent: false,
-      source:
-        d.type === "experience"
-          ? "来自新建经验"
-          : d.type === "knowledge"
-            ? "来自新建知识"
-            : "来自写日记",
+      source: "来自写日记",
       manualType: d.type,
     }),
   );
@@ -175,13 +170,9 @@ function open(item: DraftRow) {
     router.push(`/diaries/draft/${item.id}`);
     return;
   }
-  const paths: Record<NonNullable<DraftRow["manualType"]>, string> = {
-    experience: "/experiences",
-    knowledge: "/knowledge",
-    diary: "/diaries/new",
-  };
+  // 手动草稿只剩日记一种（经验/知识入口已下线）
   router.push({
-    path: paths[item.manualType ?? "diary"],
+    path: "/diaries/new",
     query: { restoreDraft: item.id },
   });
 }

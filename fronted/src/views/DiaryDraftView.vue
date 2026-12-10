@@ -5,14 +5,15 @@
     <!-- 页头：内容标题才是主标题，「整理草稿」降级为来源标识 -->
     <header class="draft-head">
       <div class="grow">
-        <span class="draft-eyebrow">整理草稿 · AI 整理结果</span>
         <div v-if="draft" class="title-wrap">
-          <input
+          <textarea
             v-model="draft.title"
-            class="draft-title-input"
+            class="draft-title-input autosize"
+            rows="1"
             placeholder="给这次记录起个标题…"
             aria-label="日记标题"
             @keydown.enter.prevent="commitTitle"
+            @input="autoGrow($event)"
           />
           <span class="title-pencil" aria-hidden="true">✎</span>
         </div>
@@ -55,9 +56,7 @@
         <section v-if="draft.incident && autoExtract" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
-            <span class="small faint">
-              {{ expOpen ? "保存后提炼为一张经验卡" : `· 已生成 ${expFilledCount} 项` }}
-            </span>
+            <span v-if="!expOpen" class="small faint">· 已生成 {{ expFilledCount }} 项</span>
             <span class="spacer" />
             <button type="button" class="exp-toggle" @click="expOpen = !expOpen">
               {{ expOpen ? "收起" : "展开" }}
@@ -101,6 +100,68 @@
                 @input="draft.lesson = fieldValue($event); autoGrow($event)"
               />
             </div>
+            </div>
+          </Transition>
+        </section>
+
+        <!-- 知识关联：AI 提炼的新知识 + 召回的已有知识，确认环节已从对话流移到这里 -->
+        <section
+          v-if="knowledgeCandidates.length || (autoExtract && knowledgeRecalls.length)"
+          class="editor-panel"
+        >
+          <div class="editor-toolbar">
+            <b>知识关联</b>
+            <span v-if="!kgOpen" class="small faint">· 将关联 {{ kgSelectedCount }} 条已有知识</span>
+            <span class="spacer" />
+            <button type="button" class="exp-toggle" @click="kgOpen = !kgOpen">
+              {{ kgOpen ? "收起" : "展开" }}
+            </button>
+          </div>
+          <Transition name="fold">
+            <div v-show="kgOpen" class="stack kg-body">
+              <div v-if="knowledgeCandidates.length" class="kg-group">
+                <!-- 与经验提炼同款字段卡：序号 + 无边框编辑区；不要的条目从右下角删除 -->
+                <div class="exp-grid kg-grid">
+                  <div
+                    v-for="(item, index) in knowledgeCandidates"
+                    :key="`kg-${index}`"
+                    class="exp-field kg-card"
+                  >
+                    <div class="kg-head">
+                      <i>{{ String(index + 1).padStart(2, "0") }}</i>
+                      <input v-model="item.title" class="kg-title" placeholder="知识标题" />
+                    </div>
+                    <input v-model="item.summary" class="kg-summary" placeholder="一句话摘要（可选）" />
+                    <textarea v-model="item.content" class="autosize" placeholder="知识正文" @input="autoGrow($event)" />
+                    <button type="button" class="kg-remove" aria-label="删除这条知识" @click="removeCandidate(index)">删除</button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="autoExtract && knowledgeRecalls.length" class="kg-group">
+                <p class="kg-group-label">关联已有知识 · {{ knowledgeRecalls.length }} 条</p>
+                <label
+                  v-for="item in knowledgeRecalls"
+                  :key="`kr-${item.type}-${item.id}`"
+                  class="related-row"
+                  @mouseenter="showPreview(item)"
+                  @mouseleave="hidePreview(item)"
+                >
+                  <input v-model="selectedKnowledge[relationKey(item)]" type="checkbox" />
+                  <span class="related-text" tabindex="0" @click.prevent="togglePreview(item)">
+                    <span class="related-title">{{ item.title }}</span>
+                    <span class="related-sub">
+                      <span class="related-kind">知识</span>{{ item.summary || item.excerpt || "暂无内容摘要" }}
+                    </span>
+                  </span>
+                  <span v-if="item.score != null" class="related-score">{{ item.score.toFixed(2) }}</span>
+                  <button
+                    type="button"
+                    class="related-open"
+                    aria-label="查看知识详情"
+                    @click.prevent="openRelated(item)"
+                  >↗</button>
+                </label>
+              </div>
             </div>
           </Transition>
         </section>
@@ -180,6 +241,7 @@
             <b>相关记录</b>
             <span v-if="relatedSelectedCount" class="small faint">· {{ relatedSelectedCount }} 已选</span>
             <span class="spacer" />
+            <button type="button" class="link-btn sm" @click="pickOpen = true">添加</button>
             <button type="button" class="link-btn sm" @click="setAllRelated(true)">全选</button>
             <button type="button" class="link-btn sm" @click="setAllRelated(false)">清空</button>
           </div>
@@ -256,8 +318,7 @@
         {{ saving ? "保存中…" : saveFailed ? "保存失败 · 内容已保留，可重试" : dirty ? "草稿已修改 · 尚未保存" : "暂无未保存修改" }}
       </span>
       <span class="spacer" />
-      <div class="more-wrap">
-        <div v-if="moreOpen" class="menu-backdrop" @click="moreOpen = false" />
+      <div ref="moreWrap" class="more-wrap">
         <button
           type="button"
           class="btn icon-btn"
@@ -319,14 +380,50 @@
         </div>
       </template>
     </ModalDialog>
+    <!-- 手动添加相关日记：召回有相似度门槛，弱相关日记由用户自行挂入，点击即添加并默认勾选 -->
+    <ModalDialog v-model="pickOpen" title="添加相关日记" width="520px">
+      <input v-model="pickKeyword" class="input" placeholder="按标题或摘要搜索" style="width: 100%" />
+      <div class="pick-list">
+        <button
+          v-for="diary in pickableDiaries"
+          :key="diary.id"
+          type="button"
+          class="pick-row"
+          @click="addManualRelated(diary)"
+        >
+          <span class="pick-title">{{ diary.title }}</span>
+          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` · ${diary.summary}` : "" }}</span>
+        </button>
+        <p v-if="!pickableDiaries.length" class="small faint" style="margin: 4px 0 0">
+          {{ pickKeyword ? "没有匹配的日记。" : "没有可添加的日记。" }}
+        </p>
+      </div>
+      <p class="small faint" style="margin: 10px 0 0">点击即添加并默认勾选，保存时建立关联；已出现在相关记录里的日记不会重复出现。</p>
+    </ModalDialog>
+
+    <!-- 离开确认：有未保存修改时询问去向；保存回草稿后下次打开继续编辑（文案与写日记页弹窗同步） -->
+    <ModalDialog v-model="confirmLeave" title="是否保存为草稿？" width="460px">
+      <p class="small" style="margin: 0">
+        内容还没有保存。可以先保存为草稿（下次打开时继续编辑），也可以不保存直接离开。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="stayLeave">继续编辑</button>
+          <button class="btn sm" @click="discardLeave">不保存</button>
+          <button class="btn primary sm" :disabled="savingDraftLeave" @click="saveDraftLeave">
+            {{ savingDraftLeave ? "保存中…" : "保存为草稿" }}
+          </button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { discardConversationDraft, fetchRelated, type RecallHit } from "@/api/conversation";
+import { discardConversationDraft, fetchRelated, type ConversationSupplement, type RecallHit } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import SuggestCombo from "@/components/base/SuggestCombo.vue";
@@ -334,6 +431,7 @@ import SvgIcon from "@/components/base/SvgIcon.vue";
 import { useConversationStore } from "@/stores/conversation";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
+import type { Diary } from "@/types";
 
 const route = useRoute();
 const router = useRouter();
@@ -438,6 +536,7 @@ watch(
 onBeforeUnmount(() => {
   window.clearTimeout(savedTimer);
   window.removeEventListener("resize", resizeAutosize);
+  document.removeEventListener("mousedown", onDocMouseDown);
 });
 
 onMounted(async () => {
@@ -469,6 +568,46 @@ function loadRelated(id: string) {
       relatedLoading.value = false;
     });
 }
+
+/* ---------- 知识关联：AI 提炼候选 + 召回的已有知识（确认环节已从对话流移到本页） ---------- */
+
+/** AI 提炼的知识候选：来自对话中的模型补充消息，编辑后随保存写入，不要的条目从卡片右下角删除 */
+const knowledgeCandidates = ref<ConversationSupplement[]>([]);
+const kgOpen = ref(true);
+/** 召回的已有知识：勾选后挂到本次生成的经验卡上（需开启自动提炼，没有载体挂不了） */
+const knowledgeRecalls = computed(() => relatedList.value.filter((item) => item.type === "knowledge"));
+const selectedKnowledge = ref<Record<string, boolean>>({});
+/** 收起时工具栏的计数提示：将关联的已有知识条数 */
+const kgSelectedCount = computed(
+  () => knowledgeRecalls.value.filter((item) => selectedKnowledge.value[relationKey(item)]).length,
+);
+
+/** 删除一条知识候选（从列表移除，保存时不再写入） */
+function removeCandidate(index: number) {
+  knowledgeCandidates.value.splice(index, 1);
+}
+
+watch(
+  () => store.current?.knowledgeDrafts,
+  (drafts) => {
+    knowledgeCandidates.value = (drafts ?? []).map((item) => ({ ...item }));
+    void nextTick(resizeAutosize);
+  },
+  { immediate: true },
+);
+
+watch(
+  knowledgeRecalls,
+  (items) => {
+    const next = { ...selectedKnowledge.value };
+    for (const item of items) {
+      const key = relationKey(item);
+      if (next[key] === undefined) next[key] = true;
+    }
+    selectedKnowledge.value = next;
+  },
+  { immediate: true },
+);
 
 /* ---------- 经验提炼折叠：v-show + 淡入淡出，数据不丢失 ---------- */
 
@@ -515,6 +654,39 @@ function setAllRelated(value: boolean) {
   selectedRelated.value = next;
 }
 
+/* ---------- 相关记录手动添加：召回有相似度门槛，弱相关日记由用户自行挂入 ---------- */
+
+const pickOpen = ref(false);
+const pickKeyword = ref("");
+
+/** 可添加的日记：排除已在相关记录里的（按 id 去重），按关键词过滤标题/摘要 */
+const pickableDiaries = computed(() => {
+  const existing = new Set(related.value.map((item) => Number(item.id)));
+  const kw = pickKeyword.value.trim().toLowerCase();
+  return library.diaries.filter((diary) => {
+    if (existing.has(Number(diary.id))) return false;
+    if (!kw) return true;
+    return diary.title.toLowerCase().includes(kw) || (diary.summary ?? "").toLowerCase().includes(kw);
+  });
+});
+
+/** 添加到相关记录列表（默认勾选由 related 的 watch 补上），弹窗保持打开以便连续添加 */
+function addManualRelated(diary: Diary) {
+  const hit: RecallHit = {
+    type: "diary",
+    id: Number(diary.id),
+    title: diary.title,
+    summary: diary.summary,
+    score: null,
+    via: "手动添加",
+  };
+  if (related.value.some((item) => Number(item.id) === hit.id)) return;
+  // 手动添加不算「列表被替换」：跳过基线重算，保留用户此前的未保存修改标记
+  manualRelatedAdd = true;
+  relatedList.value = [...relatedList.value, hit];
+  ui.toast(`已添加《${diary.title}》`);
+}
+
 /* ---------- 未保存修改检测：草稿对象或相关记录整体替换时重置基线 ---------- */
 
 const baseline = ref("");
@@ -537,11 +709,18 @@ function takeSnapshot() {
   ]);
 }
 
+/** 手动添加相关日记时跳过基线重算（只有召回异步加载的整表替换才重置基线） */
+let manualRelatedAdd = false;
+
 watch(
   [draft, relatedList],
   () => {
     // nextTick：等 draft → tags 的联动 watch 先跑完，基线才是稳定态
     void nextTick(() => {
+      if (manualRelatedAdd) {
+        manualRelatedAdd = false;
+        return;
+      }
       baseline.value = draft.value ? takeSnapshot() : "";
     });
   },
@@ -684,47 +863,73 @@ async function regenerate() {
   }
 }
 
-async function save() {
+/** commit 与「保存草稿」共用的载荷：相关记录勾选 / 召回知识勾选 / 知识候选卡内容 */
+function buildDraftPayload() {
   const target = draft.value;
-  if (!target || !store.current) return;
-  if (saved.value && store.current.committedDiaryId) {
-    router.push(`/diaries/${store.current.committedDiaryId}`);
-    return;
-  }
-  saving.value = true;
-  saveFailed.value = false;
-  // 相关记录只含日记：勾选建 diary_diary 关联。知识不经面板勾选（对话中点过同意的
-  // 知识候选由后端按消息记录合并，已有知识挂经验卡去知识详情页「编辑来源」维护）
+  if (!target) return null;
   const relatedDiaryIds: number[] = [];
   for (const item of related.value) {
     if (selectedRelated.value[relationKey(item)]) relatedDiaryIds.push(item.id);
   }
+  const knowledgeIds: number[] = [];
+  if (autoExtract.value) {
+    for (const item of knowledgeRecalls.value) {
+      if (selectedKnowledge.value[relationKey(item)]) knowledgeIds.push(Number(item.id));
+    }
+  }
+  const knowledgeDrafts = knowledgeCandidates.value
+    .filter((item) => item.title.trim() && item.content.trim())
+    .map((item) => ({
+      title: item.title.trim(),
+      domain: item.domain,
+      category: item.category,
+      summary: item.summary?.trim() || undefined,
+      content: item.content.trim(),
+    }));
+  return {
+    title: target.title,
+    date: target.date,
+    summary: target.summary,
+    content: target.content,
+    domain: domainValue.value,
+    tags: tags.value,
+    problem: autoExtract.value ? target.problem : "",
+    cause: autoExtract.value ? target.cause : "",
+    solution: autoExtract.value ? target.solution : "",
+    lesson: autoExtract.value ? target.lesson : "",
+    knowledgeIds,
+    experienceIds: [],
+    relatedDiaryIds,
+    knowledgeDrafts,
+  };
+}
+
+async function save() {
+  const target = draft.value;
+  if (!target || !store.current) return;
+  if (saved.value && store.current.committedDiaryId) {
+    allowLeave.value = true;
+    router.push(`/diaries/${store.current.committedDiaryId}`);
+    return;
+  }
+  const payload = buildDraftPayload();
+  if (!payload) return;
+  saving.value = true;
+  saveFailed.value = false;
   try {
-    const created = await store.commit({
-      title: target.title,
-      date: target.date,
-      summary: target.summary,
-      content: target.content,
-      domain: domainValue.value,
-      tags: tags.value,
-      problem: autoExtract.value ? target.problem : "",
-      cause: autoExtract.value ? target.cause : "",
-      solution: autoExtract.value ? target.solution : "",
-      lesson: autoExtract.value ? target.lesson : "",
-      knowledgeIds: [],
-      experienceIds: [],
-      relatedDiaryIds,
-    });
+    const created = await store.commit(payload);
     await library.hydrate();
     if (created.diaryId) {
       ui.toast(created.experienceId ? "已保存日记和经验" : "已保存日记");
       // 就地成功反馈，再执行原有跳转
       savedFlash.value = true;
+      allowLeave.value = true; // 已提交为正式日记，离开守卫放行
       savedTimer = window.setTimeout(() => router.push(`/diaries/${created.diaryId}`), 800);
       return;
     }
     ui.toast(`已写入 ${created.knowledgeIds.length} 条知识`);
     savedFlash.value = true;
+    allowLeave.value = true;
     savedTimer = window.setTimeout(
       () => router.push(created.knowledgeIds[0] ? `/knowledge/${created.knowledgeIds[0]}` : "/knowledge"),
       800,
@@ -737,11 +942,78 @@ async function save() {
   }
 }
 
+/* ---------- 离开守卫：有未保存修改时询问是否保存回草稿 ---------- */
+
+/** 放行标记：提交成功 / 放弃草稿等内部跳转不需要再问 */
+const allowLeave = ref(false);
+const confirmLeave = ref(false);
+const savingDraftLeave = ref(false);
+/** 守卫拦下的目标路由，确认后继续前往 */
+let pendingLeaveTo: string | null = null;
+
+onBeforeRouteLeave((to) => {
+  // 提交成功后的 savedFlash 窗口期 dirty 仍为 true，靠放行标记跳过询问
+  if (allowLeave.value || !dirty.value || savedFlash.value) return true;
+  pendingLeaveTo = to.fullPath;
+  confirmLeave.value = true;
+  return false;
+});
+
+function stayLeave() {
+  confirmLeave.value = false;
+  pendingLeaveTo = null;
+}
+
+/** 不保存直接离开 */
+function discardLeave() {
+  confirmLeave.value = false;
+  allowLeave.value = true;
+  if (pendingLeaveTo) router.push(pendingLeaveTo);
+  pendingLeaveTo = null;
+}
+
+/** 把修改写回草稿（仍留在草稿中心，下次打开继续编辑），然后离开 */
+async function saveDraftLeave() {
+  if (!store.current || savingDraftLeave.value) return;
+  const payload = buildDraftPayload();
+  if (!payload) {
+    discardLeave();
+    return;
+  }
+  savingDraftLeave.value = true;
+  try {
+    await store.updateDraft(payload);
+    ui.toast("草稿修改已保存");
+    confirmLeave.value = false;
+    allowLeave.value = true;
+    if (pendingLeaveTo) router.push(pendingLeaveTo);
+    pendingLeaveTo = null;
+  } catch (error) {
+    ui.toast(errorMessage(error, "草稿保存失败"), "error");
+  } finally {
+    savingDraftLeave.value = false;
+  }
+}
+
 /* ---------- 丢弃：收进「更多」菜单，二次确认保留 ---------- */
 
 const moreOpen = ref(false);
+const moreWrap = ref<HTMLElement | null>(null);
 const confirmDiscard = ref(false);
 const discarding = ref(false);
+
+/* 点其它地方关闭菜单：操作条带 backdrop-filter 会让子元素的 fixed 全屏遮罩失效
+   （相对操作条而非视口定位），所以用文档级监听实现外点关闭 */
+function onDocMouseDown(e: MouseEvent) {
+  if (moreWrap.value && !moreWrap.value.contains(e.target as Node)) {
+    moreOpen.value = false;
+  }
+}
+
+watch(moreOpen, (open) => {
+  if (open) document.addEventListener("mousedown", onDocMouseDown);
+  else document.removeEventListener("mousedown", onDocMouseDown);
+});
 
 async function discard() {
   if (!store.current || discarding.value) return;
@@ -782,18 +1054,17 @@ const statusText = computed(() => {
   margin-bottom: 14px;
 }
 
-.draft-eyebrow {
-  display: block;
-  color: var(--mute);
-  font-size: 11px;
-  letter-spacing: 0.4px;
-  margin-bottom: 4px;
+/* .grow 无人撑开时会收缩成内容宽，标题框必须显式 flex:1 才能占满整行 */
+.draft-head .grow {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 标题即内容：透明输入框伪装成大标题，hover 露出铅笔编辑线索，Enter/失焦完成 */
 .title-wrap {
   position: relative;
-  max-width: 720px;
+  /* 标题占满整行：一行显示全，超出整页宽才换行纵向生长 */
+  max-width: none;
 }
 
 .title-pencil {
@@ -815,6 +1086,7 @@ const statusText = computed(() => {
 }
 
 .draft-title-input {
+  display: block;
   width: 100%;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -826,6 +1098,9 @@ const statusText = computed(() => {
   line-height: 1.4;
   padding: 2px 8px;
   margin-left: -8px;
+  /* 自适应标题：字多换行时框随内容撑高 */
+  resize: none;
+  overflow: hidden;
   transition: border-color 0.15s, background 0.15s;
 }
 
@@ -930,15 +1205,169 @@ const statusText = computed(() => {
   background: var(--hover);
 }
 
+/* ---------- 知识关联区 ---------- */
+
+.kg-body {
+  padding: 14px 16px;
+}
+
+.kg-group {
+  display: grid;
+  gap: 10px;
+}
+
+.kg-group + .kg-group {
+  margin-top: 16px;
+}
+
+.kg-group-label {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+/* 候选卡与经验提炼同款（exp-field），这里只补差异部分（提高权重避免被后置的 exp 样式覆盖） */
+.kg-body .exp-grid {
+  padding: 0;
+}
+
+/* 知识卡内容偏长（标题+摘要+正文），单列铺满比 2 列更协调 */
+.kg-body .kg-grid {
+  grid-template-columns: 1fr;
+}
+
+/* 卡内右下角的删除按钮：默认弱化，hover 才显眼 */
+.kg-body .kg-card {
+  position: relative;
+}
+
+.kg-body .kg-card textarea {
+  padding-bottom: 26px;
+}
+
+.kg-remove {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 12px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.kg-remove:hover {
+  opacity: 0.75;
+}
+
+/* 卡头：序号 + 无边框标题输入，视觉上就是字段名那一行 */
+.kg-body .kg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+
+.kg-title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.kg-title:focus {
+  outline: none;
+}
+
+.kg-title::placeholder {
+  color: var(--faint);
+}
+
+/* 摘要行：弱化的小字输入 */
+.kg-summary {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  font-size: 12px;
+  padding: 6px 12px 0;
+}
+
+.kg-summary:focus {
+  outline: none;
+}
+
+.kg-summary::placeholder {
+  color: var(--faint);
+}
+
+/* 正文输入沿用 .exp-field textarea 的无边框样式，这里只调最小高度 */
+.exp-field .kg-summary + textarea {
+  min-height: 88px;
+}
+
 /* 折叠过渡：只走透明度，轻量 */
 .fold-enter-active,
 .fold-leave-active {
-  transition: opacity 0.15s ease;
+  transition: opacity 0.06s ease;
 }
 
 .fold-enter-from,
 .fold-leave-to {
   opacity: 0;
+}
+
+/* 手动添加相关日记弹窗：搜索框 + 可滚动日记列表，行样式与相关记录同族 */
+.pick-list {
+  margin-top: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+
+.pick-row {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.pick-row:hover {
+  border-color: var(--line-1);
+  background: var(--hover);
+}
+
+.pick-row:focus-visible {
+  outline: none;
+  border-color: var(--line-1);
+}
+
+.pick-title {
+  color: var(--ink);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-sub {
+  color: var(--faint);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 内层编辑画布：四周完整细边框、接近纸面的深色底，与外层 Panel 保持间距 */
@@ -1477,12 +1906,6 @@ const statusText = computed(() => {
 
 .icon-btn {
   padding: 6px 10px;
-}
-
-.menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 6;
 }
 
 .more-pop {

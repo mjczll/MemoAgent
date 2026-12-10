@@ -91,7 +91,7 @@ public class TodoStreamService {
                 emitter.send(SseEmitter.event().comment("ping"));
             } catch (Exception exception) {
                 subscribers.remove(emitter);
-                emitter.complete();
+                silentDrop(emitter);
             }
         }
     }
@@ -102,9 +102,18 @@ public class TodoStreamService {
                 emitter.send(SseEmitter.event().data("todos-changed"));
             } catch (Exception exception) {
                 subscribers.remove(emitter);
-                emitter.complete();
+                silentDrop(emitter);
             }
         }
+    }
+
+    /**
+     * 清理已断开的连接：只移除引用，不调 complete()。
+     * 连接已进入 error 态后再从 scheduler 线程 complete() 会触发 AsyncContext dispatch，
+     * 抛 IllegalStateException 刷日志（连接本体交给容器的 onError/onCompletion 回调回收）。
+     */
+    private void silentDrop(SseEmitter emitter) {
+        log.debug("待办 SSE 连接断开，移除（当前 {} 条连接）", subscribers.size());
     }
 
     private String signature() {

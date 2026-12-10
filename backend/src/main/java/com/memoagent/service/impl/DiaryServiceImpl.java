@@ -11,21 +11,31 @@ import com.memoagent.dto.DiaryCreateRequest;
 import com.memoagent.dto.DiaryQuery;
 import com.memoagent.dto.DiaryUpdateRequest;
 import com.memoagent.entity.Diary;
+import com.memoagent.entity.DiaryCandidate;
 import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.DiaryTag;
 import com.memoagent.entity.Experience;
+import com.memoagent.entity.ExperienceKnowledge;
+import com.memoagent.entity.ExperienceTag;
 import com.memoagent.entity.Knowledge;
+import com.memoagent.entity.KnowledgeRelated;
+import com.memoagent.entity.KnowledgeTag;
 import com.memoagent.entity.Tag;
 import com.memoagent.exception.BusinessException;
+import com.memoagent.mapper.DiaryCandidateMapper;
 import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
 import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryMapper;
 import com.memoagent.mapper.DiaryTagMapper;
+import com.memoagent.mapper.ExperienceKnowledgeMapper;
 import com.memoagent.mapper.ExperienceMapper;
+import com.memoagent.mapper.ExperienceTagMapper;
 import com.memoagent.mapper.KnowledgeMapper;
+import com.memoagent.mapper.KnowledgeRelatedMapper;
+import com.memoagent.mapper.KnowledgeTagMapper;
 import com.memoagent.mapper.TagMapper;
 import com.memoagent.service.DiaryService;
 import com.memoagent.vo.DiaryDetailVO;
@@ -64,8 +74,13 @@ public class DiaryServiceImpl implements DiaryService {
     private final DiaryExperienceMapper diaryExperienceMapper;
     private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final DiaryDiaryMapper diaryDiaryMapper;
+    private final DiaryCandidateMapper diaryCandidateMapper;
     private final ExperienceMapper experienceMapper;
+    private final ExperienceTagMapper experienceTagMapper;
+    private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeMapper knowledgeMapper;
+    private final KnowledgeTagMapper knowledgeTagMapper;
+    private final KnowledgeRelatedMapper knowledgeRelatedMapper;
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -213,11 +228,48 @@ public class DiaryServiceImpl implements DiaryService {
         requireOwned(id);
         List<Experience> experiences = experienceMapper.selectList(
                 Wrappers.<Experience>lambdaQuery().eq(Experience::getDiaryId, id));
+        List<Long> experienceIds = experiences.stream().map(Experience::getId).toList();
+
+        // 经验卡挂载的知识：只被本日记经验卡引用（独享）的随日记一并删除；
+        // 被其它日记经验卡共享的知识保留，只清掉指向被删经验的关联行
+        Set<Long> linkedKnowledgeIds = new HashSet<>();
+        if (!experienceIds.isEmpty()) {
+            for (ExperienceKnowledge link : experienceKnowledgeMapper.selectList(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                    .in(ExperienceKnowledge::getExperienceId, experienceIds))) {
+                linkedKnowledgeIds.add(link.getKnowledgeId());
+            }
+        }
+        for (Long knowledgeId : linkedKnowledgeIds) {
+            Long otherRefs = experienceKnowledgeMapper.selectCount(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                    .eq(ExperienceKnowledge::getKnowledgeId, knowledgeId)
+                    .notIn(ExperienceKnowledge::getExperienceId, experienceIds));
+            if (otherRefs > 0) {
+                continue;
+            }
+            knowledgeTagMapper.delete(Wrappers.<KnowledgeTag>lambdaQuery().eq(KnowledgeTag::getKnowledgeId, knowledgeId));
+            knowledgeRelatedMapper.delete(Wrappers.<KnowledgeRelated>lambdaQuery()
+                    .eq(KnowledgeRelated::getKnowledgeId, knowledgeId)
+                    .or().eq(KnowledgeRelated::getRelatedId, knowledgeId));
+            experienceKnowledgeMapper.delete(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                    .eq(ExperienceKnowledge::getKnowledgeId, knowledgeId));
+            diaryKnowledgeMapper.delete(Wrappers.<DiaryKnowledge>lambdaQuery().eq(DiaryKnowledge::getKnowledgeId, knowledgeId));
+            knowledgeMapper.deleteById(knowledgeId);
+            eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.KNOWLEDGE, knowledgeId));
+        }
+
         for (Experience experience : experiences) {
+            experienceTagMapper.delete(Wrappers.<ExperienceTag>lambdaQuery().eq(ExperienceTag::getExperienceId, experience.getId()));
+            experienceKnowledgeMapper.delete(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                    .eq(ExperienceKnowledge::getExperienceId, experience.getId()));
             experienceMapper.deleteById(experience.getId());
             eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.EXPERIENCE, experience.getId()));
         }
         diaryMapper.deleteById(id);
+        // 日记侧关联表与后台经验候选一并清理，防止残留死链
+        diaryTagMapper.delete(Wrappers.<DiaryTag>lambdaQuery().eq(DiaryTag::getDiaryId, id));
+        diaryExperienceMapper.delete(Wrappers.<DiaryExperience>lambdaQuery().eq(DiaryExperience::getDiaryId, id));
+        diaryKnowledgeMapper.delete(Wrappers.<DiaryKnowledge>lambdaQuery().eq(DiaryKnowledge::getDiaryId, id));
+        diaryCandidateMapper.delete(Wrappers.<DiaryCandidate>lambdaQuery().eq(DiaryCandidate::getDiaryId, id));
         // 日记—日记关联是本服务独有的有向表，删除时双向清理，防止对端详情页出现死链
         diaryDiaryMapper.delete(Wrappers.<DiaryDiary>lambdaQuery().eq(DiaryDiary::getDiaryId, id));
         diaryDiaryMapper.delete(Wrappers.<DiaryDiary>lambdaQuery().eq(DiaryDiary::getRelatedDiaryId, id));

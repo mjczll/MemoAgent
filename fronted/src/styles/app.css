@@ -1769,6 +1769,10 @@ details.fold .fold-body {
 .modal-scrim {
   position: fixed;
   inset: 0;
+  /* 弹窗相对主工作区居中（扣掉侧栏占位），与下面的页面内容左右对齐；
+     折叠态跟随 .shell--collapsed 的变量覆盖（body 同步同名 class），移动端在下方媒体查询归零 */
+  left: var(--rail-w);
+  transition: left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
   z-index: 80;
   display: flex;
   align-items: center;
@@ -2186,6 +2190,12 @@ details.fold .fold-body {
     padding-left: 0;
     transition: none;
   }
+
+  /* 弹窗遮罩同样取消侧栏偏移：窄屏下没有常驻侧栏，弹窗全屏居中 */
+  .modal-scrim {
+    left: 0;
+    transition: none;
+  }
   /* 移动端只有抽屉形态，「折叠成图标栏」没有意义，隐藏折叠按钮避免状态错乱 */
   .rail-toggle-btn {
     display: none;
@@ -2355,7 +2365,8 @@ details.fold .fold-body {
 }
 
 /* collapsed 时 rail 收成窄图标列，不影响主区布局 */
-.shell--collapsed {
+.shell--collapsed,
+body.shell--collapsed {
   --rail-w: 56px;
 }
 

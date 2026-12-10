@@ -75,7 +75,7 @@ import MarkdownView from "@/components/base/MarkdownView.vue";
 
 const props = withDefaults(
   defineProps<{
-    message: { id?: string; role: "user" | "ai"; text: string };
+    message: { id?: string | number; role: "user" | "ai"; text: string };
     markdown?: boolean;
     showWho?: boolean;
     whoLabel?: string;
