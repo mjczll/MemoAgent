@@ -46,12 +46,8 @@
       <div class="panel-head">
         <b>{{ error ? "加载失败" : `共 ${total} 篇` }}</b>
         <span class="spacer" />
-        <span class="small faint">{{
-          error
-            ? "后端数据不可用，以下内容不完整"
-            : loading
-              ? "正在从后端加载…"
-              : "点击任意一条进入详情"
+        <span v-if="error || loading" class="small faint">{{
+          error ? "后端数据不可用，以下内容不完整" : "正在从后端加载…"
         }}</span>
         <button v-if="error && list.length" class="btn sm" @click="load">重试</button>
       </div>

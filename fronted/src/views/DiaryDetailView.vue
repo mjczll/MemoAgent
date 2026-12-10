@@ -146,7 +146,7 @@
             </div>
             <div>
               <div class="small faint" style="margin-bottom: 6px">
-                关联知识 · {{ knowledges.length }}<span>（经经验卡间接关联）</span>
+                知识 · {{ knowledges.length }}
               </div>
               <div
                 v-for="item in knowledges"
@@ -158,7 +158,7 @@
                 <span>{{ item.domain }} · {{ item.category }}</span>
                 <p>{{ item.title }}</p>
               </div>
-              <p v-if="!knowledges.length" class="small faint">还没有经经验卡间接关联的知识。</p>
+              <p v-if="!knowledges.length" class="small faint">还没有知识。</p>
             </div>
           </div>
         </div>

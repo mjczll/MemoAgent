@@ -48,8 +48,6 @@
           </div>
           <div class="editor-meta row small faint">
             <span>{{ draft.content.length }} 字</span>
-            <span>·</span>
-            <span>预计 {{ Math.max(1, Math.round(draft.content.length / 220)) }} 分钟读完</span>
           </div>
         </section>
 
@@ -190,17 +188,11 @@
               v-for="item in related"
               :key="`${item.type}-${item.id}`"
               class="related-row"
-              :class="{ 'is-off': item.type === 'knowledge' && !autoExtract }"
               @mouseenter="showPreview(item)"
               @mouseleave="hidePreview(item)"
             >
-              <!-- 经验只归属来源日记，不提供跨日记勾选 -->
-              <input
-                v-if="item.type !== 'experience'"
-                v-model="selectedRelated[relationKey(item)]"
-                type="checkbox"
-                :disabled="item.type === 'knowledge' && !autoExtract"
-              />
+              <!-- 相关记录只保留日记（勾选 = 保存时建 diary_diary 关联）；经验/知识不在此面板出现 -->
+              <input v-model="selectedRelated[relationKey(item)]" type="checkbox" />
               <span
                 class="related-text"
                 tabindex="0"
@@ -237,12 +229,9 @@
                 <button type="button" class="link-btn sm" @click.prevent="openRelated(item)">查看记录 →</button>
               </div>
             </label>
-            <p v-if="relatedLoading" class="small faint related-empty">正在查找相关记录…</p>
+            <p v-if="relatedLoading" class="small faint related-empty">正在查找相关日记…</p>
             <p v-else-if="!related.length" class="small faint related-empty">
-              没有对上已有的日记、经验或知识。保存后只会留下这次新写的日记和经验。
-            </p>
-            <p v-if="!autoExtract && hasKnowledgeHit" class="small faint related-hint">
-              未开启「采访结束后自动结构化提炼」，不会生成经验卡，知识无法挂关联；勾选日记或经验仍会把它们挂到这篇日记上。
+              没有对上已有的日记。保存后只会留下这次新写的日记和经验。
             </p>
           </div>
         </section>
@@ -395,18 +384,16 @@ const saved = computed(() => store.current?.status === "committed");
 /** 相关记录由独立接口异步加载（语义召回要过 embedding 模型，不能挡详情首屏） */
 const relatedList = ref<RecallHit[]>([]);
 const relatedLoading = ref(false);
-const related = computed(() => relatedList.value);
-/** 召回到知识项且提炼关闭：这批勾选不生效，需要给用户一句解释 */
-const hasKnowledgeHit = computed(() => related.value.some((item) => item.type === "knowledge"));
+/** 相关记录只保留日记：经验归属来源日记不可跨日记挂、知识经新经验卡间接关联（保存后去知识详情页维护） */
+const related = computed(() => relatedList.value.filter((item) => item.type === "diary"));
 
 function relationKey(item: RecallHit) {
   return `${item.type}:${item.id}`;
 }
 
-function relationLabel(type: RecallHit["type"]) {
-  if (type === "diary") return "日记";
-  if (type === "experience") return "经验";
-  return "知识";
+/** 相关记录现在只有日记一种类型，徽标恒为「日记」 */
+function relationLabel(_type: RecallHit["type"]) {
+  return "日记";
 }
 
 const relatedSelectedCount = computed(
@@ -438,8 +425,8 @@ watch(
     for (const item of items) {
       const key = relationKey(item);
       if (next[key] === undefined) {
-        // 经验不可勾（只归属来源日记）；关掉提炼时知识项没有经验载体，默认不勾
-        next[key] = item.type !== "experience" && (item.type !== "knowledge" || autoExtract.value);
+        // 相关记录只剩日记：默认全选
+        next[key] = true;
       }
     }
     selectedRelated.value = next;
@@ -523,9 +510,6 @@ function togglePreview(item: RecallHit) {
 function setAllRelated(value: boolean) {
   const next = { ...selectedRelated.value };
   for (const item of related.value) {
-    // 经验不可勾；提炼关闭时知识项没有载体，全选也不越权
-    if (item.type === "experience") continue;
-    if (item.type === "knowledge" && !autoExtract.value) continue;
     next[relationKey(item)] = value;
   }
   selectedRelated.value = next;
@@ -709,16 +693,11 @@ async function save() {
   }
   saving.value = true;
   saveFailed.value = false;
-  const knowledgeIds: number[] = [];
-  const experienceIds: number[] = [];
+  // 相关记录只含日记：勾选建 diary_diary 关联。知识不经面板勾选（对话中点过同意的
+  // 知识候选由后端按消息记录合并，已有知识挂经验卡去知识详情页「编辑来源」维护）
   const relatedDiaryIds: number[] = [];
   for (const item of related.value) {
-    if (!selectedRelated.value[relationKey(item)]) continue;
-    // 提炼关闭时没有经验卡承接知识关联，即便勾选状态残留也不提交
-    if (item.type === "knowledge" && !autoExtract.value) continue;
-    if (item.type === "knowledge") knowledgeIds.push(item.id);
-    // 经验不跨日记挂载（experienceIds 恒为空，仅占位供 commit 载荷使用）
-    if (item.type === "diary") relatedDiaryIds.push(item.id);
+    if (selectedRelated.value[relationKey(item)]) relatedDiaryIds.push(item.id);
   }
   try {
     const created = await store.commit({
@@ -732,8 +711,8 @@ async function save() {
       cause: autoExtract.value ? target.cause : "",
       solution: autoExtract.value ? target.solution : "",
       lesson: autoExtract.value ? target.lesson : "",
-      knowledgeIds,
-      experienceIds,
+      knowledgeIds: [],
+      experienceIds: [],
       relatedDiaryIds,
     });
     await library.hydrate();
@@ -1287,11 +1266,6 @@ const statusText = computed(() => {
   border-radius: 3px;
 }
 
-.related-row.is-off {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 /* 复选框：无彩色体系，替代浏览器默认蓝色 */
 .related-row input[type="checkbox"] {
   appearance: none;
@@ -1308,7 +1282,8 @@ const statusText = computed(() => {
 }
 
 .related-row input[type="checkbox"]:hover:not(:disabled) {
-  background: var(--hover);
+  /* 悬停克制提示：只加深边框，不整框填充 */
+  border-color: var(--ink);
 }
 
 .related-row input[type="checkbox"]:checked {
@@ -1457,11 +1432,6 @@ const statusText = computed(() => {
 
 .related-empty {
   padding: 8px 2px;
-  margin: 0;
-}
-
-.related-hint {
-  padding: 6px 2px 0;
   margin: 0;
 }
 

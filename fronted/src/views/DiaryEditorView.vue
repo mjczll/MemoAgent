@@ -40,8 +40,6 @@
           </div>
           <div class="editor-meta row small faint">
             <span>{{ form.content.length }} 字</span>
-            <span>·</span>
-            <span>预计 {{ Math.max(1, Math.round(form.content.length / 220)) }} 分钟读完</span>
           </div>
         </section>
 
@@ -1103,7 +1101,8 @@ async function save() {
 
 .exp-card input[type="checkbox"]:hover:not(:disabled),
 .exp-card-extra input[type="checkbox"]:hover:not(:disabled) {
-  background: var(--hover);
+  /* 悬停克制提示：只加深边框，不整框填充 */
+  border-color: var(--ink);
 }
 
 .exp-card input[type="checkbox"]:checked,
@@ -1364,7 +1363,8 @@ async function save() {
 }
 
 .related-row input[type="checkbox"]:hover:not(:disabled) {
-  background: var(--hover);
+  /* 悬停克制提示：只加深边框，不整框填充 */
+  border-color: var(--ink);
 }
 
 .related-row input[type="checkbox"]:checked {
