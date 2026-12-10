@@ -113,7 +113,6 @@
         <section class="panel side-panel">
           <div class="panel-head"><b>元信息</b></div>
           <div class="panel-body stack">
-            <span class="group-label">基础属性</span>
             <div class="field">
               <label>日期</label>
               <div class="date-wrap">
@@ -171,7 +170,6 @@
                 />
               </div>
             </div>
-            <span class="group-label">内容摘要</span>
             <div class="field">
               <label>一句话摘要</label>
               <textarea v-model="draft.summary" class="textarea summary-textarea autosize" @input="autoGrow($event)" />
@@ -1077,12 +1075,6 @@ const statusText = computed(() => {
   border-radius: 10px;
   /* 实体纸面：内容容器不透出背景粒子 */
   background: var(--surface);
-}
-
-.group-label {
-  color: var(--faint);
-  font-size: 11px;
-  letter-spacing: 0.4px;
 }
 
 .summary-textarea {
