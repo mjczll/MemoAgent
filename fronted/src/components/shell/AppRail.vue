@@ -92,7 +92,12 @@
     </div>
 
     <div class="rail-foot">
-      <router-link class="nav-item" to="/settings" @click="emit('navigate')">
+      <router-link
+        class="nav-item"
+        :class="{ active: isActive({ to: '/settings' }) }"
+        to="/settings"
+        @click="emit('navigate')"
+      >
         <SvgIcon class="nav-ico" name="settings" />
         <span>设置</span>
       </router-link>

@@ -3,59 +3,11 @@
     <div class="page-head">
       <div class="grow">
         <h1 class="h1">设置</h1>
-        <p class="lede" style="margin-bottom: 0">管理你的回顾、AI 行为与知识导出</p>
+        <p class="lede" style="margin-bottom: 0">管理你的数据与知识导出</p>
       </div>
     </div>
 
     <div class="sections">
-      <!-- 回顾与沉淀 -->
-      <section class="pane">
-        <h2 class="pane-title">回顾与沉淀</h2>
-
-        <div class="item">
-          <div class="item-main">
-            <div class="item-label">每周回顾</div>
-            <div class="item-hint">每周自动生成一次回顾草稿，到点后出现在顶栏待办</div>
-          </div>
-          <ToggleSwitch v-model="form.weeklyReview" />
-        </div>
-
-        <div v-if="form.weeklyReview" class="sub">
-          <div class="sub-label">生成时间</div>
-          <div class="pickers">
-            <select v-model.number="form.reviewDay" class="picker">
-              <option :value="0">周日</option>
-              <option :value="1">周一</option>
-              <option :value="2">周二</option>
-              <option :value="3">周三</option>
-              <option :value="4">周四</option>
-              <option :value="5">周五</option>
-              <option :value="6">周六</option>
-            </select>
-            <input v-model="form.reviewTime" class="picker" type="time" />
-          </div>
-          <p class="item-hint" style="margin: 0">
-            到点后不会直接生成：待办里出现「本周回顾待生成」，由你确认后一键生成。
-          </p>
-        </div>
-
-        <div class="hr" />
-
-        <div class="item">
-          <div class="item-main">
-            <div class="item-label">采访结束后自动结构化提炼</div>
-            <div class="item-hint">问题 / 原因 / 方案 / 经验，直接产出经验草稿</div>
-          </div>
-          <ToggleSwitch v-model="form.autoExtract" />
-        </div>
-
-        <p class="save-state" :class="saveState">
-          <template v-if="saveState === 'saving'">保存中…</template>
-          <template v-else-if="saveState === 'saved'">已保存</template>
-          <template v-else-if="saveState === 'error'">保存失败，改动只留在本地</template>
-        </p>
-      </section>
-
       <!-- 数据 -->
       <section class="pane">
         <h2 class="pane-title">数据</h2>
@@ -168,16 +120,6 @@
 
         <div class="item">
           <div class="item-main">
-            <div class="item-label">重新加载资产</div>
-            <div class="item-hint">从后端再拉一遍日记 / 经验 / 知识</div>
-          </div>
-          <button class="link-btn" @click="resetSeed">重新加载</button>
-        </div>
-
-        <div class="hr" />
-
-        <div class="item">
-          <div class="item-main">
             <div class="item-label">重建语义索引</div>
             <div class="item-hint">
               给全部日记 / 经验 / 知识重算向量。只有换过向量模型或重建过向量库后才需要，资产多时要等一会
@@ -273,15 +215,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
-import ToggleSwitch from "@/components/base/ToggleSwitch.vue";
-import { saveProfileApi } from "@/api/profile";
 import { fetchReindexStatus, reindexVector } from "@/api/vector";
 import { errorMessage } from "@/api/http";
 import { downloadObsidianZip, fetchObsidianPreview, type ObsidianPreview } from "@/api/obsidian";
 import { useLibraryStore } from "@/stores/library";
-import { useUiStore, type ProfileSettings } from "@/stores/ui";
+import { useUiStore } from "@/stores/ui";
 import {
   installObsidianPlugin,
   PLUGIN_PACKAGE_URL,
@@ -300,55 +240,9 @@ const library = useLibraryStore();
 
 const stats = computed(() => library.stats);
 
-const form = reactive<ProfileSettings>({ ...ui.profile });
-
 const obsidian = ref<ObsidianPreview>({ diaries: 0, experiences: 0, knowledge: 0, total: 0 });
 const obsidianBusy = ref(false);
 const obsidianError = ref("");
-
-/* ---- 即时保存：改完就写后端，不再有「保存偏好」按钮 ---- */
-
-const saveState = ref<"idle" | "saving" | "saved" | "error">("idle");
-/** 首屏回填期间不能触发保存，否则会把后端读数原样写回一次 */
-let saveArmed = false;
-let saveTimer: number | undefined;
-let saveFlashTimer: number | undefined;
-
-function queueSave() {
-  if (!saveArmed) return;
-  saveState.value = "saving";
-  if (saveTimer !== undefined) clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    saveTimer = undefined;
-    void persistProfile();
-  }, 500);
-}
-
-async function persistProfile() {
-  const payload: ProfileSettings = {
-    displayName: form.displayName.trim() || "未命名",
-    signature: form.signature,
-    reviewDay: form.reviewDay,
-    reviewTime: form.reviewTime,
-    autoExtract: form.autoExtract,
-    weeklyReview: form.weeklyReview,
-  };
-  // 先落本地：网络慢的时候界面不需要等
-  ui.saveProfile(payload);
-  try {
-    await saveProfileApi(payload);
-    saveState.value = "saved";
-    if (saveFlashTimer !== undefined) clearTimeout(saveFlashTimer);
-    saveFlashTimer = window.setTimeout(() => {
-      if (saveState.value === "saved") saveState.value = "idle";
-    }, 1600);
-  } catch (error) {
-    saveState.value = "error";
-    ui.toast(errorMessage(error, "设置保存失败"), "error");
-  }
-}
-
-watch(() => [form.weeklyReview, form.autoExtract, form.reviewDay, form.reviewTime], queueSave);
 
 /** 数据区「最近更新」：三类资产里最新的一个时间 */
 const lastUpdatedText = computed(() => {
@@ -724,22 +618,9 @@ onBeforeUnmount(() => {
     clearInterval(reindexTimer);
     reindexTimer = undefined;
   }
-  if (saveFlashTimer !== undefined) clearTimeout(saveFlashTimer);
-  // 关页面前把待写的那一次落掉，避免「改完立刻走」丢改动
-  if (saveTimer !== undefined) {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    void persistProfile();
-  }
 });
 
-onMounted(async () => {
-  await ui.loadProfile();
-  Object.assign(form, ui.profile);
-  // 回填完成之后再允许自动保存
-  window.setTimeout(() => {
-    saveArmed = true;
-  }, 0);
+onMounted(() => {
   loadObsidian();
   loadPluginStatus();
   // 上次离开页面时若有重建在跑，进页就把按钮锁回「重建中…」
@@ -768,15 +649,6 @@ async function exportObsidianZip() {
     ui.toast(errorMessage(error, "导出失败"), "error");
   } finally {
     obsidianBusy.value = false;
-  }
-}
-
-async function resetSeed() {
-  try {
-    await library.resetToSeed();
-    ui.toast(`已重新加载 ${library.diaries.length} 篇日记 / ${library.experiences.length} 条经验 / ${library.knowledge.length} 条知识`);
-  } catch (error) {
-    ui.toast(errorMessage(error, "重新加载失败，请确认后端是否正常"), "error");
   }
 }
 
@@ -909,77 +781,6 @@ function clearAll() {
   height: 1px;
   margin: 14px 0;
   background: var(--line);
-}
-
-/* 时间选择：去掉原生控件的笨重边框 */
-.sub {
-  margin: 12px 0 0;
-  padding-left: 12px;
-  border-left: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sub-label {
-  font-size: 12px;
-  color: var(--mute);
-}
-
-.pickers {
-  display: flex;
-  gap: 8px;
-}
-
-.picker {
-  padding: 7px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--ink);
-  font-size: 13px;
-  outline: none;
-  transition:
-    border-color 0.14s ease,
-    background 0.14s ease;
-}
-
-.picker:hover {
-  border-color: var(--line-1);
-}
-
-.picker:focus {
-  border-color: var(--accent-line);
-  background: var(--surface);
-}
-
-select.picker {
-  min-width: 96px;
-}
-
-input.picker {
-  min-width: 106px;
-  font-family: var(--mono);
-}
-
-/* 即时保存的反馈：不占位、不跳动 */
-.save-state {
-  margin: 12px 0 0;
-  height: 14px;
-  font-size: 11.5px;
-  color: var(--faint);
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-
-.save-state.saving,
-.save-state.saved,
-.save-state.error {
-  opacity: 1;
-}
-
-.save-state.error {
-  color: var(--danger);
 }
 
 /* 数据：一行三个数，不做三个大黑盒 */

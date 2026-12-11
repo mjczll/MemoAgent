@@ -195,7 +195,7 @@ export const useLibraryStore = defineStore("library", {
       try {
         this.diaries = await fetchAllPages((page) => listDiaries({ page, size: PAGE_SIZE, sort: "desc" }));
         this.diariesError = null;
-        // 全量列表都变了，查询结果缓存必然过期（草稿保存、设置页「重新加载资产」都走这里）
+        // 全量列表都变了，查询结果缓存必然过期（草稿保存后也走这里）
         this.diaryQueryCache = {};
       } catch (error) {
         // 刷新失败时保留旧数据：清空会让列表页和统计瞬间归零，误导用户以为数据丢了
@@ -261,18 +261,6 @@ export const useLibraryStore = defineStore("library", {
         return knowledge;
       } catch {
         return undefined;
-      }
-    },
-
-    /**
-     * 重新加载资产（旧名 resetToSeed，「seed」是前端写死假数据时代的遗留称呼）。
-     * 任一类资产失败就抛错，让调用方弹失败提示——以前失败会被吞掉照样报成功。
-     */
-    async resetToSeed() {
-      await this.hydrate();
-      const failed = [this.diariesError, this.experiencesError, this.knowledgeError].filter(Boolean);
-      if (failed.length) {
-        throw new Error(failed.join("；"));
       }
     },
 
