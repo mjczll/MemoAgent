@@ -62,22 +62,6 @@
 
       <div class="stack">
         <div class="panel">
-          <div class="panel-head"><b>掌握度</b></div>
-          <div class="panel-body stack" style="gap: 10px">
-            <EditorSegment
-              :model-value="item.mastery"
-              :options="MASTERIES"
-              aria-label="修改掌握度"
-              style="align-self: flex-start"
-              @update:model-value="setMastery($event as Mastery)"
-            />
-            <p class="small faint" style="margin: 0">
-              这里是修改知识状态，不是筛选列表；标记为「已掌握」会计入首页掌握率。
-            </p>
-          </div>
-        </div>
-
-        <div class="panel">
           <div class="panel-head">
             <b>来源经验</b>
             <span class="spacer" />
@@ -111,23 +95,17 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import EditorSegment from "@/components/base/EditorSegment.vue";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
 import TagRow from "@/components/base/TagRow.vue";
 import { relative } from "@/lib/format";
 import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
-import { useUiStore } from "@/stores/ui";
-import type { Mastery } from "@/types";
 
 const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
-const ui = useUiStore();
 const goBack = useGoBack("/knowledge");
-
-const MASTERIES: Mastery[] = ["已掌握", "部分掌握", "待补充"];
 
 const itemId = computed(() => String(route.params.id ?? ""));
 const item = computed(() => library.knowledgeById(itemId.value));
@@ -154,11 +132,6 @@ watch(
   },
   { immediate: true },
 );
-
-async function setMastery(m: Mastery) {
-  await library.updateKnowledge(itemId.value, { mastery: m });
-  ui.toast(`已标记为「${m}」`);
-}
 
 function searchTag(tag: string) {
   // 点标签 → 去知识列表按该标签筛选（与日记详情页同款交互：列表页以 URL ?tags= 为筛选事实源）

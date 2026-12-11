@@ -7,7 +7,7 @@
           {{
             loadError
               ? "后端数据不可用，列表未加载。"
-              : `共 ${library.knowledge.length} 条知识，已掌握 ${stats.mastered} 条（${stats.masteryRate}%），涵盖 ${knownDomains.length} 个领域。`
+              : `共 ${library.knowledge.length} 条知识，涵盖 ${knownDomains.length} 个领域。`
           }}
         </p>
       </div>
@@ -24,12 +24,6 @@
         :options="domainOptions"
         label="领域"
         aria-label="按领域筛选"
-        @update:model-value="writeRoute"
-      />
-      <FilterSegment
-        v-model="filters.mastery"
-        :options="masteryOptions"
-        aria-label="按掌握度筛选"
         @update:model-value="writeRoute"
       />
     </FilterBar>
@@ -68,9 +62,6 @@
             >
               <div class="title">
                 <b>{{ item.title }}</b>
-                <span class="tag" :class="{ ok: item.mastery === '已掌握', warn: item.mastery === '待补充' }">
-                  {{ item.mastery }}
-                </span>
               </div>
               <div class="meta">
                 <span>{{ item.domain }}</span>
@@ -113,20 +104,16 @@ import { relative } from "@/lib/format";
 import { useFilterSync } from "@/lib/filterSync";
 import { useLibraryStore } from "@/stores/library";
 import type { Knowledge } from "@/types";
-import type { Mastery } from "@/types";
 
 const router = useRouter();
 const library = useLibraryStore();
 
-const MASTERIES: Mastery[] = ["已掌握", "部分掌握", "待补充"];
-
-/** 领域无限增长用下拉，掌握度是固定三个枚举用胶囊（筛选语言规范） */
+/** 领域无限增长用下拉（筛选语言规范） */
 const { filters, applyRoute, writeRoute } = useFilterSync({
   routeName: "knowledge",
   defaults: {
     keyword: "",
     domain: "all",
-    mastery: "all",
     tags: "",
   },
 });
@@ -164,13 +151,7 @@ async function retry() {
   await library.refreshKnowledge();
 }
 
-const stats = computed(() => library.stats);
 const knownDomains = computed(() => collectDomains(library.knowledge));
-
-const masteryOptions = [
-  { value: "all", label: "全部掌握度" },
-  ...MASTERIES.map((m) => ({ value: m, label: m })),
-];
 
 const domainOptions = computed(() => {
   const counts = new Map<string, number>();
@@ -193,7 +174,6 @@ const filtered = computed(() => {
   const q = filters.keyword.trim().toLowerCase();
   return library.knowledge
     .filter((k) => (filters.domain === "all" ? true : k.domain === filters.domain))
-    .filter((k) => (filters.mastery === "all" ? true : k.mastery === filters.mastery))
     // 标签多选：命中任一所选标签即显示（与日记/经验列表页标签筛选同语义）
     .filter((k) => (selectedTags.value.length ? selectedTags.value.some((t) => k.tags.includes(t)) : true))
     .filter((k) =>

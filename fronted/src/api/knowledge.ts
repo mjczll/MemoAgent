@@ -5,7 +5,6 @@ import type { Knowledge, Mastery } from "@/types";
 export interface KnowledgeQuery {
   keyword?: string;
   domain?: string;
-  mastery?: string;
   page?: number;
   size?: number;
 }
@@ -58,7 +57,6 @@ export function listKnowledge(query: KnowledgeQuery = {}): Promise<DiaryPage<Kno
   const params = new URLSearchParams();
   if (query.keyword?.trim()) params.set("keyword", query.keyword.trim());
   if (query.domain && query.domain !== "all") params.set("domain", query.domain);
-  if (query.mastery && query.mastery !== "all") params.set("mastery", query.mastery);
   params.set("page", String(query.page ?? 1));
   params.set("size", String(query.size ?? 100));
   return request<DiaryPage<KnowledgeDto>>(`/api/knowledge?${params.toString()}`).then((page) => ({

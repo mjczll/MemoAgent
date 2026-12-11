@@ -118,7 +118,6 @@ export const useLibraryStore = defineStore("library", {
       return undefined;
     },
     stats(state) {
-      const mastered = state.knowledge.filter((k) => k.mastery === "已掌握").length;
       const domainCount = new Set([
         ...state.knowledge.map((k) => k.domain),
         ...state.experiences.map((e) => e.domain),
@@ -129,10 +128,6 @@ export const useLibraryStore = defineStore("library", {
         diaries: state.diaries.length,
         experiences: state.experiences.length,
         knowledge: state.knowledge.length,
-        mastered,
-        masteryRate: state.knowledge.length
-          ? Math.round((mastered / state.knowledge.length) * 100)
-          : 0,
         domains: domainCount,
         interviewOrigin,
         reviewOrigin,
@@ -174,9 +169,6 @@ export const useLibraryStore = defineStore("library", {
         })),
       ];
       return items.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 8);
-    },
-    pendingKnowledge(state) {
-      return state.knowledge.filter((k) => k.mastery !== "已掌握").slice(0, 5);
     },
   },
 
