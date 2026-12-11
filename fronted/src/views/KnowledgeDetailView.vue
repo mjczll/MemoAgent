@@ -81,19 +81,20 @@
           <div class="panel-head">
             <b>来源经验</b>
             <span class="spacer" />
-            <span class="badge">{{ sources.length }}</span>
+            <span class="small faint">{{ sources.length }} 条</span>
           </div>
-          <div class="panel-body stack" style="gap: 8px">
-            <div
+          <div class="panel-body stack" style="gap: 6px">
+            <button
               v-for="e in sources"
               :key="e.id"
-              class="kv-item"
-              style="cursor: pointer"
+              class="btn ghost sm"
+              style="justify-content: flex-start; text-align: left; gap: 8px"
+              :title="`查看「${e.title}」`"
               @click="router.push(`/experiences/${e.id}`)"
             >
-              <span>经验卡</span>
-              <p>{{ e.title }}</p>
-            </div>
+              <span style="flex: 1">{{ e.title }}</span>
+              <span class="small faint">{{ e.createdAt?.slice(0, 10) }}</span>
+            </button>
             <p v-if="!sources.length" class="small faint">这条知识还没有关联的经验来源。</p>
           </div>
         </div>

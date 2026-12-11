@@ -64,109 +64,108 @@
         </div>
 
         <div class="panel">
-          <div class="panel-head"><b>沉淀</b></div>
-          <div class="panel-body stack" style="gap: 10px">
-            <div>
-              <div class="small faint" style="margin-bottom: 6px">经验卡 · {{ experiences.length }}</div>
-              <button
-                v-for="item in experiences"
-                :key="item.id"
-                type="button"
-                class="related-row"
-                style="margin-bottom: 8px"
-                @click="router.push(`/experiences/${item.id}`)"
-              >
-                <span class="related-text">
-                  <span class="related-title">{{ item.title }}</span>
-                  <span class="related-sub"><span class="related-kind">经验</span>{{ item.lesson || "暂无内容摘要" }}</span>
-                </span>
-                <span class="related-open" aria-hidden="true">↗</span>
-              </button>
-              <p v-if="!experiences.length" class="small faint">还没有提炼出经验卡。</p>
-              <div v-if="autoCandidates.length" style="margin: 4px 0 8px">
-                <div class="small faint" style="margin-bottom: 6px">
-                  系统发现 {{ autoCandidates.length }} 条经验候选，确认后才写入
-                </div>
-                <div v-for="item in autoCandidates" :key="item.id" class="kv-item" style="margin-bottom: 10px">
-                  <span>{{ item.domain }}</span>
-                  <p style="font-weight: 500">{{ item.title }}</p>
-                  <p><b>问题</b> {{ item.problem }}</p>
-                  <p v-if="item.lesson"><b>经验</b> {{ item.lesson }}</p>
-                  <div class="row" style="gap: 8px; margin-top: 6px">
-                    <button
-                      type="button"
-                      class="btn sm primary"
-                      :disabled="busyCandidate === item.id"
-                      @click="acceptCandidate(item)"
-                    >
-                      采纳
-                    </button>
-                    <button
-                      type="button"
-                      class="btn sm"
-                      :disabled="busyCandidate === item.id"
-                      @click="ignoreCandidate(item)"
-                    >
-                      忽略
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <button
-                v-if="!experiences.length"
-                type="button"
-                class="btn sm"
-                :disabled="extracting || savingExperiences"
-                @click="extract"
-              >
-                {{ extracting ? "提炼中…" : "从这篇日记提炼经验" }}
-              </button>
-              <p v-if="extractError" class="small" style="color: var(--danger, #e66); margin: 8px 0 0">{{ extractError }}</p>
-              <p v-else-if="extracted && !candidates.length" class="small faint" style="margin: 8px 0 0">这篇没有可沉淀的经验。</p>
-              <div v-for="(item, index) in candidates" :key="index" class="kv-item" style="margin-top: 8px">
-                <label>
-                  <input v-model="item.keep" type="checkbox" />
-                  留下这条经验
-                </label>
-                <p><b>问题</b> {{ item.problem }}</p>
-                <p v-if="item.cause"><b>原因</b> {{ item.cause }}</p>
-                <p v-if="item.solution"><b>解决方案</b> {{ item.solution }}</p>
-                <p v-if="item.lesson"><b>经验</b> {{ item.lesson }}</p>
-                <label v-if="item.knowledge">
-                  <input v-model="item.keepKnowledge" type="checkbox" :disabled="!item.keep" />
-                  同时写入知识：{{ item.knowledge.title }}
-                </label>
-              </div>
-              <button
-                v-if="candidates.some((item) => item.keep)"
-                type="button"
-                class="btn sm primary"
-                :disabled="savingExperiences"
-                @click="saveExperiences"
-              >
-                {{ savingExperiences ? "保存中…" : "保存选中的经验" }}
-              </button>
-            </div>
-            <div>
+          <div class="panel-head">
+            <b>关联经验</b>
+            <span class="spacer" />
+            <span class="small faint">{{ experiences.length }} 条</span>
+          </div>
+          <div class="panel-body stack" style="gap: 6px">
+            <button
+              v-for="item in experiences"
+              :key="item.id"
+              class="btn ghost sm"
+              style="justify-content: flex-start; text-align: left; gap: 8px"
+              :title="`查看「${item.title}」`"
+              @click="router.push(`/experiences/${item.id}`)"
+            >
+              <span style="flex: 1">{{ item.title }}</span>
+              <span class="small faint">{{ item.createdAt?.slice(0, 10) }}</span>
+            </button>
+            <p v-if="!experiences.length" class="small faint">还没有提炼出经验卡。</p>
+            <div v-if="autoCandidates.length" style="margin: 4px 0 8px">
               <div class="small faint" style="margin-bottom: 6px">
-                知识 · {{ knowledges.length }}
+                系统发现 {{ autoCandidates.length }} 条经验候选，确认后才写入
               </div>
-              <button
-                v-for="item in knowledges"
-                :key="item.id"
-                type="button"
-                class="related-row"
-                style="margin-bottom: 8px"
-                @click="router.push(`/knowledge/${item.id}`)"
-              >
-                <span class="related-text">
-                  <span class="related-title">{{ item.title }}</span>
-                  <span class="related-sub"><span class="related-kind">知识</span>{{ item.summary || "暂无内容摘要" }}</span>
-                </span>
-                <span class="related-open" aria-hidden="true">↗</span>
-              </button>
-              <p v-if="!knowledges.length" class="small faint">还没有知识。</p>
+              <div v-for="item in autoCandidates" :key="item.id" class="kv-item" style="margin-bottom: 10px">
+                <span>{{ item.domain }}</span>
+                <p style="font-weight: 500">{{ item.title }}</p>
+                <p><b>问题</b> {{ item.problem }}</p>
+                <p v-if="item.lesson"><b>经验</b> {{ item.lesson }}</p>
+                <div class="row" style="gap: 8px; margin-top: 6px">
+                  <button
+                    type="button"
+                    class="btn sm primary"
+                    :disabled="busyCandidate === item.id"
+                    @click="acceptCandidate(item)"
+                  >
+                    采纳
+                  </button>
+                  <button
+                    type="button"
+                    class="btn sm"
+                    :disabled="busyCandidate === item.id"
+                    @click="ignoreCandidate(item)"
+                  >
+                    忽略
+                  </button>
+                </div>
+              </div>
             </div>
+            <button
+              v-if="!experiences.length"
+              type="button"
+              class="btn sm"
+              :disabled="extracting || savingExperiences"
+              @click="extract"
+            >
+              {{ extracting ? "提炼中…" : "从这篇日记提炼经验" }}
+            </button>
+            <p v-if="extractError" class="small" style="color: var(--danger, #e66); margin: 8px 0 0">{{ extractError }}</p>
+            <p v-else-if="extracted && !candidates.length" class="small faint" style="margin: 8px 0 0">这篇没有可沉淀的经验。</p>
+            <div v-for="(item, index) in candidates" :key="index" class="kv-item" style="margin-top: 8px">
+              <label>
+                <input v-model="item.keep" type="checkbox" />
+                留下这条经验
+              </label>
+              <p><b>问题</b> {{ item.problem }}</p>
+              <p v-if="item.cause"><b>原因</b> {{ item.cause }}</p>
+              <p v-if="item.solution"><b>解决方案</b> {{ item.solution }}</p>
+              <p v-if="item.lesson"><b>经验</b> {{ item.lesson }}</p>
+              <label v-if="item.knowledge">
+                <input v-model="item.keepKnowledge" type="checkbox" :disabled="!item.keep" />
+                同时写入知识：{{ item.knowledge.title }}
+              </label>
+            </div>
+            <button
+              v-if="candidates.some((item) => item.keep)"
+              type="button"
+              class="btn sm primary"
+              :disabled="savingExperiences"
+              @click="saveExperiences"
+            >
+              {{ savingExperiences ? "保存中…" : "保存选中的经验" }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="knowledges.length" class="panel">
+          <div class="panel-head">
+            <b>关联知识</b>
+            <span class="spacer" />
+            <span class="small faint">{{ knowledges.length }} 条</span>
+          </div>
+          <div class="panel-body stack" style="gap: 6px">
+            <button
+              v-for="item in knowledges"
+              :key="item.id"
+              class="btn ghost sm"
+              style="justify-content: flex-start; text-align: left; gap: 8px"
+              :title="`查看「${item.title}」`"
+              @click="router.push(`/knowledge/${item.id}`)"
+            >
+              <span style="flex: 1">{{ item.title }}</span>
+              <span class="small faint">{{ item.updatedAt?.slice(0, 10) }}</span>
+            </button>
           </div>
         </div>
 
@@ -180,7 +179,7 @@
               style="justify-content: flex-start; text-align: left"
               @click="openWiki(link)"
             >
-              [[{{ link }}]] · 查看相关沉淀
+              [[{{ link }}]] 查看相关沉淀
             </button>
           </div>
         </div>
@@ -464,72 +463,3 @@ function originLabel(origin: string) {
   return "手动记录";
 }
 </script>
-
-<style scoped>
-/* 沉淀面板的经验/知识行：与草稿页相关记录同构——浅底圆角块、标题独占一行、第二行类型前缀+摘要 */
-.related-row {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--surface-2);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.related-row:hover {
-  background: var(--hover);
-}
-
-.related-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.related-title {
-  display: block;
-  font-size: 13px;
-  color: var(--ink);
-  line-height: 1.5;
-}
-
-.related-sub {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--faint);
-  line-height: 1.6;
-}
-
-.related-kind {
-  color: var(--mute);
-  font-size: 11px;
-  margin-right: 8px;
-}
-
-/* hover 显形的详情入口（ref-pill 哲学：默认安静，交互时显形） */
-.related-open {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  color: var(--mute);
-  font-size: 12px;
-  line-height: 1;
-  padding: 3px 2px;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s;
-}
-
-.related-row:hover .related-open {
-  opacity: 1;
-}
-</style>

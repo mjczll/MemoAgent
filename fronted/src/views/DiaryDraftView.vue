@@ -56,7 +56,7 @@
         <section v-if="draft.incident && autoExtract" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
-            <span v-if="!expOpen" class="small faint">· 已生成 {{ expFilledCount }} 项</span>
+            <span v-if="!expOpen" class="small faint">已生成 {{ expFilledCount }} 项</span>
             <span class="spacer" />
             <button type="button" class="exp-toggle" @click="expOpen = !expOpen">
               {{ expOpen ? "收起" : "展开" }}
@@ -111,7 +111,7 @@
         >
           <div class="editor-toolbar">
             <b>知识关联</b>
-            <span v-if="!kgOpen" class="small faint">· 将关联 {{ kgSelectedCount }} 条已有知识</span>
+            <span v-if="!kgOpen" class="small faint">将关联 {{ kgSelectedCount }} 条已有知识</span>
             <span class="spacer" />
             <button type="button" class="exp-toggle" @click="kgOpen = !kgOpen">
               {{ kgOpen ? "收起" : "展开" }}
@@ -138,7 +138,7 @@
                 </div>
               </div>
               <div v-if="autoExtract && knowledgeRecalls.length" class="kg-group">
-                <p class="kg-group-label">关联已有知识 · {{ knowledgeRecalls.length }} 条</p>
+                <p class="kg-group-label">关联已有知识 {{ knowledgeRecalls.length }} 条</p>
                 <label
                   v-for="item in knowledgeRecalls"
                   :key="`kr-${item.type}-${item.id}`"
@@ -239,7 +239,7 @@
         <section v-if="draft.incident" class="panel side-panel">
           <div class="panel-head">
             <b>相关记录</b>
-            <span v-if="relatedSelectedCount" class="small faint">· {{ relatedSelectedCount }} 已选</span>
+            <span v-if="relatedSelectedCount" class="small faint">{{ relatedSelectedCount }} 已选</span>
             <span class="spacer" />
             <button type="button" class="link-btn sm" @click="pickOpen = true">添加</button>
             <button type="button" class="link-btn sm" @click="setAllRelated(true)">全选</button>
@@ -315,7 +315,7 @@
         class="small"
         :class="saveFailed ? 'failed-hint' : dirty ? 'dirty-hint' : 'faint'"
       >
-        {{ saving ? "保存中…" : saveFailed ? "保存失败 · 内容已保留，可重试" : dirty ? "草稿已修改 · 尚未保存" : "暂无未保存修改" }}
+        {{ saving ? "保存中…" : saveFailed ? "保存失败，内容已保留，可重试" : dirty ? "草稿已修改，尚未保存" : "暂无未保存修改" }}
       </span>
       <span class="spacer" />
       <div ref="moreWrap" class="more-wrap">
@@ -392,7 +392,7 @@
           @click="addManualRelated(diary)"
         >
           <span class="pick-title">{{ diary.title }}</span>
-          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` · ${diary.summary}` : "" }}</span>
+          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` ${diary.summary}` : "" }}</span>
         </button>
         <p v-if="!pickableDiaries.length" class="small faint" style="margin: 4px 0 0">
           {{ pickKeyword ? "没有匹配的日记。" : "没有可添加的日记。" }}

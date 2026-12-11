@@ -82,9 +82,9 @@
           </p>
 
           <p class="pane-foot">
-            <template v-if="lastSync">最近同步 {{ formatSyncTime(lastSync.at) }} · 写入 {{ lastSync.success }} 篇</template>
+            <template v-if="lastSync">最近同步 {{ formatSyncTime(lastSync.at) }} 写入 {{ lastSync.success }} 篇</template>
             <template v-else>还没有从这个设备同步过</template>
-            <span class="sep">·</span>
+            <span class="sep"></span>
             <button class="link-btn" @click="connectObsidian">重新连接</button>
           </p>
         </template>
@@ -370,16 +370,16 @@ const obsidianStatus = computed(() => {
     return {
       tone: "wait",
       label: "已连接",
-      hint: `${current.vaultName || "Vault"} · 等 Obsidian 重载后生效`,
+      hint: `${current.vaultName || "Vault"} 等 Obsidian 重载后生效`,
     };
   }
   if (pluginOnline.value) {
-    return { tone: "on", label: "已连接", hint: `${current.vaultName} · 在线` };
+    return { tone: "on", label: "已连接", hint: `${current.vaultName} 在线` };
   }
   return {
     tone: "idle",
     label: "未响应",
-    hint: `${current.vaultName} · 上次响应 ${idleText.value}`,
+    hint: `${current.vaultName} 上次响应 ${idleText.value}`,
   };
 });
 

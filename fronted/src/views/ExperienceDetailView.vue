@@ -44,7 +44,7 @@
         </div>
 
         <div v-if="item.lesson?.trim()" class="panel ai-block">
-          <div class="panel-head"><b>经验 · 一句话带走</b></div>
+          <div class="panel-head"><b>经验 一句话带走</b></div>
           <div class="panel-body">
             <MarkdownView :text="`> ${item.lesson}`" />
           </div>
@@ -53,18 +53,23 @@
 
       <div class="stack">
         <div class="panel">
-          <div class="panel-head"><b>关联知识</b><span class="spacer" /><span class="badge">{{ knowledges.length }}</span></div>
-          <div class="panel-body stack" style="gap: 8px">
-            <div
+          <div class="panel-head">
+            <b>关联知识</b>
+            <span class="spacer" />
+            <span class="small faint">{{ knowledges.length }} 条</span>
+          </div>
+          <div class="panel-body stack" style="gap: 6px">
+            <button
               v-for="k in knowledges"
               :key="k.id"
-              class="kv-item"
-              style="cursor: pointer"
+              class="btn ghost sm"
+              style="justify-content: flex-start; text-align: left; gap: 8px"
+              :title="`查看「${k.title}」`"
               @click="router.push(`/knowledge/${k.id}`)"
             >
-              <span>{{ k.domain }} · {{ k.category }} · {{ k.mastery }}</span>
-              <p>{{ k.title }}</p>
-            </div>
+              <span style="flex: 1">{{ k.title }}</span>
+              <span class="small faint">{{ k.updatedAt?.slice(0, 10) }}</span>
+            </button>
             <p v-if="!knowledges.length" class="small faint">这张经验卡还没有关联知识条目。</p>
           </div>
         </div>

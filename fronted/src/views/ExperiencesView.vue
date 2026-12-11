@@ -65,7 +65,6 @@
 
           <div class="xp-meta">
             <span class="xp-meta-date">{{ item.createdAt.slice(0, 10) }}</span>
-            <span class="xp-meta-sep" aria-hidden="true">·</span>
             <span class="xp-meta-links">
               <SvgIcon name="knowledge" :size="11" />
               关联知识 <span class="xp-meta-num">{{ item.knowledgeIds.length }}</span>
@@ -300,7 +299,7 @@ async function retry() {
   overflow: hidden;
 }
 
-/* 元信息：小圆点分隔 + 等宽数字 */
+/* 元信息：等宽数字，条目间靠 flex gap 留空 */
 .xp-meta {
   display: flex;
   align-items: center;
@@ -312,10 +311,6 @@ async function retry() {
 
 .xp-meta-date {
   font-family: var(--mono);
-}
-
-.xp-meta-sep {
-  color: var(--faint);
 }
 
 .xp-meta-links {

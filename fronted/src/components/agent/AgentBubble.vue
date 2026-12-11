@@ -8,7 +8,7 @@
 
     <div v-else class="stack" style="gap: 8px; max-width: 100%; min-width: 0">
       <details v-if="message.trace?.length" class="fold">
-        <summary>推理与检索过程 · {{ message.trace.length }} 步</summary>
+        <summary>推理与检索过程 {{ message.trace.length }} 步</summary>
         <div class="fold-body">
           <ol style="margin: 0; padding-left: 18px">
             <li v-for="(step, index) in message.trace" :key="index">{{ step }}</li>
@@ -27,7 +27,7 @@
 
       <div v-if="message.refs?.length && !message.pending" class="card flat">
         <div class="row between" style="margin-bottom: 8px">
-          <b class="small">引用来源 · {{ message.refs.length }}</b>
+          <b class="small">引用来源 {{ message.refs.length }}</b>
           <span class="small faint">全部来自你自己的知识资产</span>
         </div>
         <RefList :items="message.refs" />

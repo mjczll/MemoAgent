@@ -135,14 +135,13 @@
     <!-- 状态栏 -->
     <div class="status-pill">
       <span v-if="isLocal" class="local-tag">局部图</span>
-      <span><b>{{ liveStats.nodes }}</b> 个节点 · <b>{{ liveStats.edges }}</b> 条连线</span>
+      <span><b>{{ liveStats.nodes }}</b> 个节点 <b>{{ liveStats.edges }}</b> 条连线</span>
       <template v-if="!isLocal">
-        <span class="sep">·</span><span>日记 {{ graphStatsAll.byType.diary }}</span>
-        <span class="sep">·</span><span>经验 {{ graphStatsAll.byType.experience }}</span>
-        <span class="sep">·</span><span>知识 {{ graphStatsAll.byType.knowledge }}</span>
+        <span>日记 {{ graphStatsAll.byType.diary }}</span>
+        <span>经验 {{ graphStatsAll.byType.experience }}</span>
+        <span>知识 {{ graphStatsAll.byType.knowledge }}</span>
       </template>
       <template v-if="isLocal">
-        <span class="sep">·</span>
         <label class="depth-label">
           深度
           <select v-model.number="localDepth" class="depth-select" @change="reloadLocal">
@@ -192,10 +191,10 @@
               </div>
               <div class="drawer-meta">
                 <span><b>{{ selectedNode.degree }}</b> 个连接</span>
-                <span v-if="selectedNode.updatedAt">· {{ relative(selectedNode.updatedAt) }} 更新</span>
+                <span v-if="selectedNode.updatedAt">{{ relative(selectedNode.updatedAt) }} 更新</span>
               </div>
               <div class="drawer-links">
-                <div class="drawer-links-title">关联节点 · {{ neighbors.length }}</div>
+                <div class="drawer-links-title">关联节点 {{ neighbors.length }}</div>
                 <template v-if="neighbors.length">
                   <button
                     v-for="item in neighbors"
@@ -719,7 +718,6 @@ onBeforeUnmount(() => {
 /* 状态栏 */
 .status-pill { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 6px; padding: 4px 14px; background: color-mix(in srgb, var(--paper) 85%, transparent); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(10px); font-size: 11px; font-family: var(--mono); color: var(--mute); white-space: nowrap; }
 .status-pill b { color: var(--ink); font-weight: 500; }
-.sep { opacity: 0.3; }
 .local-tag { background: rgba(131,179,164,0.2); color: #a8d6c1; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 500; }
 .depth-label { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--mute); }
 .depth-select { background: transparent; border: 1px solid var(--line); border-radius: 3px; color: var(--ink); font-size: 11px; padding: 1px 4px; font-family: var(--mono); }

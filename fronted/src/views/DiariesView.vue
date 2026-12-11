@@ -71,7 +71,7 @@
           <div class="meta">
             <span>{{ item.date }}</span>
             <span>{{ relative(item.createdAt) }}</span>
-            <span>经验 {{ item.experienceCount ?? item.experienceIds.length }} · 知识 {{ item.knowledgeCount ?? item.knowledgeIds.length }}</span>
+            <span>经验 {{ item.experienceCount ?? item.experienceIds.length }} 知识 {{ item.knowledgeCount ?? item.knowledgeIds.length }}</span>
           </div>
           <div class="desc">{{ item.summary }}</div>
         </div>

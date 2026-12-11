@@ -123,5 +123,5 @@ export const router = createRouter({
 
 router.afterEach((to) => {
   const title = (to.meta.title as string | undefined) ?? "MemoAgent";
-  document.title = `${title} · MemoAgent`;
+  document.title = `${title} MemoAgent`;
 });

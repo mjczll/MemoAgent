@@ -50,7 +50,7 @@
           <div class="editor-toolbar">
             <b>AI 整理</b>
             <span v-if="organizing" class="small faint">整理中…</span>
-            <span v-else-if="candidates.length" class="small faint">· 已生成 {{ candidates.length }} 条经验</span>
+            <span v-else-if="candidates.length" class="small faint">已生成 {{ candidates.length }} 条经验</span>
           </div>
           <div class="ai-body">
             <template v-if="candidates.length">
@@ -93,7 +93,7 @@
         <section v-if="!isEdit || editExperiences.length" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
-            <span class="small faint">· {{ editExperiences.length }} 张经验卡</span>
+            <span class="small faint">{{ editExperiences.length }} 张经验卡</span>
             <span class="spacer" />
             <button v-if="!isEdit" type="button" class="link-btn sm" @click="addManualExperience">添加</button>
           </div>
@@ -134,7 +134,7 @@
         <section class="editor-panel">
           <div class="editor-toolbar">
             <b>知识关联</b>
-            <span class="small faint">· {{ editKnowledges.length }} 条知识</span>
+            <span class="small faint">{{ editKnowledges.length }} 条知识</span>
             <span class="spacer" />
             <button v-if="!isEdit" type="button" class="link-btn sm" @click="addManualKnowledge">新建知识</button>
             <button type="button" class="link-btn sm" @click="openKnowledgePicker">添加</button>
@@ -251,7 +251,7 @@
         <section class="panel side-panel">
           <div class="panel-head">
             <b>相关记录</b>
-            <span v-if="relatedSelectedCount" class="small faint">· {{ relatedSelectedCount }} 已选</span>
+            <span v-if="relatedSelectedCount" class="small faint">{{ relatedSelectedCount }} 已选</span>
             <span class="spacer" />
             <button type="button" class="link-btn sm" @click="pickOpen = true">添加</button>
             <button type="button" class="link-btn sm" @click="setAllRelated(true)">全选</button>
@@ -317,7 +317,7 @@
         class="small"
         :class="saveFailed ? 'failed-hint' : dirty ? 'dirty-hint' : 'faint'"
       >
-        {{ saving ? "保存中…" : saveFailed ? "保存失败 · 内容已保留，可重试" : dirty ? "日记已修改 · 尚未保存" : "暂无未保存修改" }}
+        {{ saving ? "保存中…" : saveFailed ? "保存失败，内容已保留，可重试" : dirty ? "日记已修改，尚未保存" : "暂无未保存修改" }}
       </span>
       <span class="spacer" />
       <button type="button" class="btn" :disabled="saving" @click="leaveEditor">取消</button>
@@ -358,7 +358,7 @@
           >
             <span class="pick-text">
               <b>{{ k.title }}</b>
-              <small class="faint">{{ k.domain }} · {{ k.summary || "暂无摘要" }}</small>
+              <small class="faint">{{ k.domain }} {{ k.summary || "暂无摘要" }}</small>
             </span>
           </button>
           <p v-if="!knowledgeChoices.length" class="small faint" style="margin: 0">
@@ -381,7 +381,7 @@
           @click="addManualRelatedDiary(diary)"
         >
           <span class="pick-title">{{ diary.title }}</span>
-          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` · ${diary.summary}` : "" }}</span>
+          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` ${diary.summary}` : "" }}</span>
         </button>
         <p v-if="!pickableDiaries.length" class="small faint" style="margin: 4px 0 0">
           {{ pickKeyword ? "没有匹配的日记。" : "没有可添加的日记。" }}
