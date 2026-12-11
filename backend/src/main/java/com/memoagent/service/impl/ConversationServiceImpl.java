@@ -27,7 +27,6 @@ import com.memoagent.conversation.StoredKnowledgeCandidate;
 import com.memoagent.conversation.StreamTextCleaner;
 import com.memoagent.conversation.TurnReply;
 import com.memoagent.conversation.TurnSanitizer;
-import com.memoagent.dto.ConversationChoiceRequest;
 import com.memoagent.dto.ConversationCommitRequest;
 import com.memoagent.dto.ConversationCreateRequest;
 import com.memoagent.dto.ConversationMessageRequest;
@@ -90,7 +89,6 @@ public class ConversationServiceImpl implements ConversationService {
     private static final String USER = "user";
     private static final String ASSISTANT = "assistant";
     private static final String ACCEPT = "accept";
-    private static final String SKIP = "skip";
     private static final String DEFAULT_TITLE = ConversationTitleService.PLACEHOLDER;
 
     /** 消息分页：单批默认与上限 */
@@ -318,12 +316,26 @@ public class ConversationServiceImpl implements ConversationService {
      * turnPrompt 会把「当前这句话」从历史里跳过，所以不会出现重复两遍。
      */
     @Override
-    public SseEmitter regenerate(Long id) {
+    public SseEmitter regenerate(Long id, Long messageId) {
         Conversation conversation = requireOpen(id);
-        ConversationMessage lastUser = messages(id).stream()
-                .filter(message -> USER.equals(message.getRole()))
-                .reduce((first, second) -> second)
-                .orElseThrow(() -> BusinessException.badRequest("还没有可以重新生成的内容"));
+        ConversationMessage lastUser;
+        if (messageId == null) {
+            // 未指定消息：保持旧行为，重生成最后一轮
+            lastUser = messages(id).stream()
+                    .filter(message -> USER.equals(message.getRole()))
+                    .reduce((first, second) -> second)
+                    .orElseThrow(() -> BusinessException.badRequest("还没有可以重新生成的内容"));
+        } else {
+            // 指定了要重新生成的助手回复：以它为截断点，行为对齐「编辑重发」
+            ConversationMessage target = messageMapper.selectById(messageId);
+            if (target == null || !id.equals(target.getConversationId()) || !ASSISTANT.equals(target.getRole())) {
+                throw BusinessException.notFound("消息不存在");
+            }
+            lastUser = messages(id).stream()
+                    .filter(message -> USER.equals(message.getRole()) && message.getId() < messageId)
+                    .reduce((first, second) -> second)
+                    .orElseThrow(() -> BusinessException.badRequest("这条回复前面没有你的提问，无法重新生成"));
+        }
         dropAfter(id, lastUser.getId());
         return runTurn(conversation, lastUser.getText());
     }
@@ -523,39 +535,6 @@ public class ConversationServiceImpl implements ConversationService {
             registry.register(turnId, conversation.getId(), stopAction);
         }
         return emitter;
-    }
-
-    @Override
-    @Transactional
-    public ConversationDetailVO choose(Long id, Long messageId, ConversationChoiceRequest request) {
-        Conversation conversation = requireOpen(id);
-        ConversationMessage message = requireMessage(conversation.getId(), messageId);
-        if (!ASSISTANT.equals(message.getRole())) {
-            throw BusinessException.badRequest("只能对助手的消息做选择");
-        }
-        String choice = normalizeChoice(request.getChoice());
-        MessagePayload payload = readPayload(message.getPayloadJson());
-        if (payload.getSupplement() != null && request.getKnowledgeId() == null) {
-            if (StringUtils.hasText(payload.getChoice())) {
-                throw BusinessException.badRequest("这条补充已经选过了");
-            }
-            payload.setChoice(choice);
-        } else if (request.getKnowledgeId() != null) {
-            MessagePayload.LinkPayload link = payload.getLinks().stream()
-                    .filter(item -> request.getKnowledgeId().equals(item.getKnowledgeId()))
-                    .findFirst()
-                    .orElseThrow(() -> BusinessException.badRequest("这条知识不在本次候选里"));
-            if (StringUtils.hasText(link.getChoice())) {
-                throw BusinessException.badRequest("这条知识已经选过了");
-            }
-            link.setChoice(choice);
-        } else {
-            throw BusinessException.badRequest("这条消息不能做选择");
-        }
-        message.setPayloadJson(writeJson(payload));
-        messageMapper.updateById(message);
-        touch(conversation);
-        return detail(conversation);
     }
 
     @Override
@@ -1166,8 +1145,11 @@ public class ConversationServiceImpl implements ConversationService {
             }
         }
         StringBuilder prompt = new StringBuilder();
-        // 模型不知道今天几号，没有这句就换算不出「这个月」「最近两周」
-        prompt.append("今天是 ").append(LocalDate.now()).append("。\n");
+        // 模型不知道今天几号，没有这句就换算不出「这个月」「最近两周」；
+        // 写成系统备注并明令禁止复述——弱模型会把它当第一句话原样抄进回复
+        prompt.append("[系统备注，不要复述给用户] 今天的日期：")
+                .append(LocalDate.now())
+                .append("（只用于换算「这个月」「最近两周」这类时间区间）\n");
         prompt.append("已有对话：\n");
         for (int index = 0; index < history.size(); index += 1) {
             if (index == currentIndex) {
@@ -1421,13 +1403,6 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setPayload(readPayload(message.getPayloadJson()));
         vo.setCreatedAt(message.getCreatedAt());
         return vo;
-    }
-
-    private String normalizeChoice(String choice) {
-        if (ACCEPT.equals(choice) || SKIP.equals(choice)) {
-            return choice;
-        }
-        throw BusinessException.badRequest("选择只能是同意或跳过");
     }
 
     private String blankToPending(String value) {

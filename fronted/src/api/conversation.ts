@@ -229,13 +229,19 @@ export async function streamConversationTitle(
   return title;
 }
 
-/** 重新生成最后一条回复：后端会丢弃它，重跑同一轮 */export function regenerateConversation(
+/**
+ * 重新生成某条助手回复：后端以该回复为截断点，丢弃它之后的所有消息，
+ * 用它前面那条用户消息重跑一轮。messageId 传 null 时重生成最后一轮。
+ */
+export function regenerateConversation(
   id: number | string,
+  messageId: number | null,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
   onStart?: (turnId: string) => void,
 ): Promise<ConversationDetail> {
-  return streamPost(`/api/conversations/${id}/regenerate`, null, onToken, signal, onStart);
+  const query = messageId == null ? "" : `?messageId=${messageId}`;
+  return streamPost(`/api/conversations/${id}/regenerate${query}`, null, onToken, signal, onStart);
 }
 
 /** 改写某条用户消息并重发：该条之后的消息会被丢弃 */
@@ -392,18 +398,6 @@ export function sendConversationMessage(id: number | string, text: string): Prom
   return request<ConversationDetail>(`/api/conversations/${id}/messages`, {
     method: "POST",
     body: JSON.stringify({ text }),
-  });
-}
-
-export function chooseConversation(
-  id: number | string,
-  messageId: number,
-  choice: "accept" | "skip",
-  knowledgeId?: number,
-): Promise<ConversationDetail> {
-  return request<ConversationDetail>(`/api/conversations/${id}/messages/${messageId}/choice`, {
-    method: "POST",
-    body: JSON.stringify({ choice, knowledgeId }),
   });
 }
 

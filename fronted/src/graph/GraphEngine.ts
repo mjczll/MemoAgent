@@ -786,6 +786,7 @@ export class GraphEngine {
     const startX = e.clientX ?? 0;
     const startY = e.clientY ?? 0;
     let dragged = false; // 超过阈值的位移视为拖动，收尾不触发选中（不弹预览抽屉）
+    let ended = false;   // pointerup 与 pointercancel 只处理先到的一个
 
     const onMove = (ev: PointerEvent) => {
       if (!this.grabbing || !this.grabNode) return;
@@ -799,6 +800,8 @@ export class GraphEngine {
     };
 
     const onUp = () => {
+      if (ended) return;
+      ended = true;
       if (this.grabNode) {
         this.grabNode.fx = null;
         this.grabNode.fy = null;
@@ -815,10 +818,14 @@ export class GraphEngine {
       }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    // 移动端浏览器可能随时接管手势触发 pointercancel（不会跟着发 pointerup），
+    // 不兜底的话节点会永远钉在手指位置、事件监听也清不掉
+    window.addEventListener("pointercancel", onUp);
   }
 
   /** 统一管理光标：默认箭头 / 节点手型 / 拖节点手型 / 拖界面箭头 */
@@ -1009,6 +1016,13 @@ export class GraphEngine {
 
     // Touch
     c.addEventListener("touchstart", (e: TouchEvent) => {
+      // 手指落在节点上时，Pixi 的 pointerdown 先于 touchstart 触发 onNodeDown
+      // 进入节点拖拽——此时绝不能再启动画布平移/捏合，否则拖节点和拖画布
+      // 同时生效，节点以两倍速度飞离手指，表现为「移动端拖不动节点」。
+      if (this.grabbing) {
+        this.lastPinchDist = 0;
+        return;
+      }
       if (e.touches.length === 1) {
         this.panning = true;
         this.panLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };

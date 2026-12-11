@@ -5,7 +5,6 @@ import com.memoagent.conversation.CommitResult;
 import com.memoagent.conversation.ConversationTitleService;
 import com.memoagent.conversation.ConversationTitleStream;
 import com.memoagent.conversation.RecallHit;
-import com.memoagent.dto.ConversationChoiceRequest;
 import com.memoagent.dto.ConversationCommitRequest;
 import com.memoagent.dto.ConversationCreateRequest;
 import com.memoagent.dto.ConversationMessageRequest;
@@ -122,8 +121,9 @@ public class ConversationController {
 
     /** 重新生成最后一条回复。会丢弃该回复，重跑同一轮。 */
     @PostMapping(value = "/{id}/regenerate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter regenerate(@PathVariable Long id) {
-        return conversationService.regenerate(id);
+    public SseEmitter regenerate(@PathVariable Long id,
+                                 @RequestParam(value = "messageId", required = false) Long messageId) {
+        return conversationService.regenerate(id, messageId);
     }
 
     /** 改写某条用户消息并重发。该条之后的消息会被丢弃。 */
@@ -153,14 +153,6 @@ public class ConversationController {
     @PostMapping("/{id}/messages/{messageId}/fork")
     public Result<ConversationDetailVO> fork(@PathVariable Long id, @PathVariable Long messageId) {
         return Result.ok(conversationService.fork(id, messageId));
-    }
-
-    @PostMapping("/{id}/messages/{messageId}/choice")
-    public Result<ConversationDetailVO> choose(
-            @PathVariable Long id,
-            @PathVariable Long messageId,
-            @Valid @RequestBody ConversationChoiceRequest request) {
-        return Result.ok(conversationService.choose(id, messageId, request));
     }
 
     @PostMapping("/{id}/draft")

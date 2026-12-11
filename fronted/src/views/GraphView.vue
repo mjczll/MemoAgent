@@ -30,9 +30,9 @@
               <label class="ps-label">节点类型</label>
               <div class="ps-radios">
                 <label class="ps-radio"><input v-model="typeFilter" type="radio" value="all" /><span>全部</span><span class="ps-count">{{ graphStatsAll.nodes }}</span></label>
-                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="diary" /><span class="dot" style="background:#7d9bbf" /><span>日记</span><span class="ps-count">{{ graphStatsAll.byType.diary }}</span></label>
-                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="experience" /><span class="dot" style="background:#a89bbf" /><span>经验</span><span class="ps-count">{{ graphStatsAll.byType.experience }}</span></label>
-                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="knowledge" /><span class="dot" style="background:#83b3a4" /><span>知识</span><span class="ps-count">{{ graphStatsAll.byType.knowledge }}</span></label>
+                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="diary" /><span class="dot" style="background:#4d9fff" /><span>日记</span><span class="ps-count">{{ graphStatsAll.byType.diary }}</span></label>
+                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="experience" /><span class="dot" style="background:#b07fff" /><span>经验</span><span class="ps-count">{{ graphStatsAll.byType.experience }}</span></label>
+                <label class="ps-radio"><input v-model="typeFilter" type="radio" value="knowledge" /><span class="dot" style="background:#4fd1a5" /><span>知识</span><span class="ps-count">{{ graphStatsAll.byType.knowledge }}</span></label>
               </div>
             </div>
             <div class="ps">
@@ -70,9 +70,9 @@
             <div class="ps">
               <label class="ps-label">图例</label>
               <div class="legend">
-                <div class="legend-row"><span class="ldot" style="background:#7d9bbf" /><span>日记</span></div>
-                <div class="legend-row"><span class="ldot" style="background:#a89bbf" /><span>经验</span></div>
-                <div class="legend-row"><span class="ldot" style="background:#83b3a4" /><span>知识</span></div>
+                <div class="legend-row"><span class="ldot" style="background:#4d9fff" /><span>日记</span></div>
+                <div class="legend-row"><span class="ldot" style="background:#b07fff" /><span>经验</span></div>
+                <div class="legend-row"><span class="ldot" style="background:#4fd1a5" /><span>知识</span></div>
                 <div class="legend-row"><span class="ldot" style="background:#cfcfcf" /><span>领域</span></div>
               </div>
             </div>
@@ -402,7 +402,7 @@ const tabs = [
 ];
 
 function toInput(n: any, deg: number, colorGroupsOn: boolean): GraphNodeInput {
-  const colorMap: Record<string, string> = { diary: "#7d9bbf", experience: "#a89bbf", knowledge: "#83b3a4", domain: "#cfcfcf" };
+  const colorMap: Record<string, string> = { diary: "#4d9fff", experience: "#b07fff", knowledge: "#4fd1a5", domain: "#cfcfcf" };
   return {
     id: n.id, label: n.label, type: n.type, domain: n.domain,
     degree: deg,

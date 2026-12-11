@@ -2,7 +2,6 @@ package com.memoagent.service;
 
 import com.memoagent.conversation.CommitResult;
 import com.memoagent.conversation.RecallHit;
-import com.memoagent.dto.ConversationChoiceRequest;
 import com.memoagent.dto.ConversationCommitRequest;
 import com.memoagent.dto.ConversationCreateRequest;
 import com.memoagent.dto.ConversationMessageRequest;
@@ -56,8 +55,11 @@ public interface ConversationService {
 
     SseEmitter stream(Long id, String text);
 
-    /** 重新生成最后一条回复：丢掉它之后的消息，用同一条用户消息再跑一轮 */
-    SseEmitter regenerate(Long id);
+    /**
+     * 重新生成某条助手回复。messageId 为空时重生成最后一轮；给了 messageId 则以它为截断点：
+     * 找到它前面最近的用户消息，丢弃其后所有消息（含这条回复），用同一条用户消息再跑一轮。
+     */
+    SseEmitter regenerate(Long id, Long messageId);
 
     /** 改用户消息后重发：改写该条文本，丢弃它之后的消息，重新生成回复 */
     SseEmitter editStream(Long id, Long messageId, String text);
@@ -82,8 +84,6 @@ public interface ConversationService {
 
     /** 丢弃当前草稿：清空 draftJson、状态回到进行中，对话本身与消息保留 */
     ConversationDetailVO discardDraft(Long id);
-
-    ConversationDetailVO choose(Long id, Long messageId, ConversationChoiceRequest request);
 
     ConversationDetailVO draft(Long id);
 

@@ -112,6 +112,7 @@
     >
       <button type="button" @click="startRename">重命名</button>
       <button type="button" @click="togglePin">{{ menuItem.pinned ? "取消置顶" : "置顶" }}</button>
+      <button type="button" @click="copyConversation">复制</button>
       <button type="button" class="danger" @click="askDelete">删除</button>
     </div>
   </Teleport>
@@ -128,6 +129,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { ConversationListItem } from "@/api/conversation";
+import { getConversation } from "@/api/conversation";
 import { errorMessage } from "@/api/http";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
@@ -304,6 +306,27 @@ function askDelete() {
   deleteTarget.value = menuItem.value;
   closeMenu();
   deleteOpen.value = true;
+}
+
+/**
+ * 复制整个对话为纯文本：标题 + 按时间排序的问答（我 / MemoAgent）。
+ * 从侧栏菜单发起，操作的对话不必是当前打开的这条。
+ */
+async function copyConversation() {
+  const item = menuItem.value;
+  if (!item) return;
+  closeMenu();
+  try {
+    const detail = await getConversation(item.id, true);
+    const lines = detail.messages
+      .filter((message) => message.text?.trim())
+      .map((message) => `${message.role === "user" ? "我" : "MemoAgent"}：${message.text.trim()}`);
+    const text = [`《${detail.title}》`, "", ...lines].join("\n\n");
+    await navigator.clipboard.writeText(text);
+    ui.toast("对话已复制");
+  } catch (error) {
+    ui.toast(errorMessage(error, "复制失败"), "error");
+  }
 }
 
 async function confirmDelete() {

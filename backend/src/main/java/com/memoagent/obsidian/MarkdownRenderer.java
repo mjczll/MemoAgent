@@ -204,16 +204,16 @@ public final class MarkdownRenderer {
      *
      * Obsidian 原生不给笔记着色， snippet 是官方支持的做法：按路径给文件树的三个目录与其中的文件着色，
      * 按标签给类型 / 领域标签胶囊着色。颜色严格对齐 MemoAgent 前端图谱（GraphView colorMap）：
-     * 日记 #7d9bbf、经验 #a89bbf、知识 #83b3a4、领域 #cfcfcf。
+     * 日记 #4d9fff、经验 #b07fff、知识 #4fd1a5、领域 #cfcfcf。
      */
     public static String colorsCss() {
         return """
                 /* MemoAgent 自动配色（重新导入时会覆盖；不想用了在 设置 → 外观 → CSS 片段 里关闭） */
                 .theme-light,
                 .theme-dark {
-                  --memo-diary: #7d9bbf;
-                  --memo-experience: #a89bbf;
-                  --memo-knowledge: #83b3a4;
+                  --memo-diary: #4d9fff;
+                  --memo-experience: #b07fff;
+                  --memo-knowledge: #4fd1a5;
                   --memo-domain: #cfcfcf;
                 }
 
@@ -249,21 +249,21 @@ public final class MarkdownRenderer {
                 /* ---------- 类型标签胶囊 ---------- */
                 .tag[href="#类型/日记"] {
                   color: var(--memo-diary);
-                  background: rgba(125, 155, 191, 0.14);
+                  background: rgba(77, 159, 255, 0.14);
                   border-radius: 4px;
                   padding: 1px 6px;
                 }
 
                 .tag[href="#类型/经验"] {
                   color: var(--memo-experience);
-                  background: rgba(168, 155, 191, 0.14);
+                  background: rgba(176, 127, 255, 0.14);
                   border-radius: 4px;
                   padding: 1px 6px;
                 }
 
                 .tag[href="#类型/知识"] {
                   color: var(--memo-knowledge);
-                  background: rgba(131, 179, 164, 0.14);
+                  background: rgba(79, 209, 165, 0.14);
                   border-radius: 4px;
                   padding: 1px 6px;
                 }
@@ -289,9 +289,9 @@ public final class MarkdownRenderer {
     public static final String[] MANAGED_QUERY_PREFIXES = {"tag:#类型/", "tag:#领域/", "path:\"MemoAgent/"};
 
     /** 类型分组的 rgb 整数值（Obsidian colorGroups 的 rgb 是 (R<<16)|(G<<8)|B），与前端图谱 colorMap 同一套色 */
-    private static final int DIARY_RGB = 0x7d9bbf;
-    private static final int EXPERIENCE_RGB = 0xa89bbf;
-    private static final int KNOWLEDGE_RGB = 0x83b3a4;
+    private static final int DIARY_RGB = 0x4d9fff;
+    private static final int EXPERIENCE_RGB = 0xb07fff;
+    private static final int KNOWLEDGE_RGB = 0x4fd1a5;
     /** 领域中心节点：前端图谱的领域色 #cfcfcf */
     private static final int DOMAIN_RGB = 0xcfcfcf;
 

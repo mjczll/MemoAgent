@@ -31,11 +31,13 @@ spring:
 # 优先级：命令行参数 > 环境变量（MEMOAGENT_AI_PROVIDER）> 本文件。
 memoagent:
   ai:
-    provider: ${MEMOAGENT_AI_PROVIDER:local}
+    provider: ${MEMOAGENT_AI_PROVIDER:cloud}
     cloud:
       # Spring AI 1.0.3 会自己补 /v1/chat/completions，地址不要带 /v1
-      base-url: ${MEMOAGENT_AI_BASE_URL:https://api.xiaomimimo.com}
-      model: ${MEMOAGENT_AI_MODEL:mimo-v2.5}
+      # 默认走 OpenRouter（聚合网关，OpenAI 兼容）；模型 ID 带厂商前缀，完整列表见 openrouter.ai/models
+      # 选型要求：supported_parameters 必须含 tools（对话记者依赖工具调用，不支持的工具流程全断）
+      base-url: ${MEMOAGENT_AI_BASE_URL:https://openrouter.ai/api}
+      model: ${MEMOAGENT_AI_MODEL:nvidia/nemotron-3.5-super-vl:free}
       temperature: 0.4
     local:
       # 同理，本地地址也不要写成 http://localhost:11434/v1
@@ -70,7 +72,7 @@ memoagent:
       # 这里是兜底：优先读 MEMOAGENT_EMBEDDING_API_KEY，没设则读 DASHSCOPE_API_KEY；
       # 两个 profile 文件都留了填写位，想纯靠配置文件就在那里填实际值（共用文件不要写真实密钥）。
       # 都不设时 cloud 模式启动即报错。若走聚合平台，用三个环境变量覆盖地址 / 模型 ID / Key。
-      api-key: "${MEMOAGENT_EMBEDDING_API_KEY:${DASHSCOPE_API_KEY:}}"
+      api-key: "${MEMOAGENT_EMBEDDING_API_KEY:${DASHSCOPE_fAPI_KEY:}}"
       # v3 默认输出 1024 维，与 vector_asset 的 vector(1024) 对齐，无需重建表。
       # 也可换 text-embedding-v4（同样默认 1024 维）。换成非 1024 维模型时，
       # 要同步改 db/vector-init.sql 与 memoagent.vector.dimensions 并重建表。

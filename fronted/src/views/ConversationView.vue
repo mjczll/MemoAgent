@@ -1,6 +1,7 @@
 <template>
   <div
     v-if="isThread"
+    ref="dockRef"
     class="fade-in interview-page thread-dock"
     :class="{ 'has-refs': drawerOpen }"
   >
@@ -44,6 +45,7 @@
             :message="message"
             :show-who="Boolean(message.payload?.supplement)"
             :who-label="message.payload?.supplement ? '模型补充' : 'MemoAgent'"
+            :typing="message.role === 'ai' && store.sending && !message.text?.trim()"
             @copy="copyMessage(message)"
             @fork="forkFrom(message)"
             @edit="startEdit(message)"
@@ -63,20 +65,7 @@
               </button>
             </template>
 
-            <!-- 知识确认已移到整理草稿页「知识关联」区：对话流里的补充只作内容展示，不再要求点同意 -->
-
-            <!-- 知识候选：流内只留一行胶囊，清单进右侧抽屉（与引用胶囊同一语言） -->
-            <button
-              v-if="linkSummary(message).total"
-              type="button"
-              class="ref-pill"
-              :class="{ 'is-on': knowledgeSourceId === message.id }"
-              :aria-label="linkSummary(message).label"
-              @click="toggleKnowledgeDrawer(message.id)"
-            >
-              <SvgIcon class="ref-pill-ico" name="knowledge" />
-              {{ linkSummary(message).label }}
-            </button>
+            <!-- 知识确认已移到整理草稿页「知识关联」区：对话流里的补充与关联只作内容展示，不再要求点同意 -->
           </ChatMessage>
         </template>
 
@@ -88,11 +77,6 @@
               {{ drafting ? "整理中…" : "整理" }}
             </button>
           </div>
-        </div>
-
-        <div v-if="showTyping" class="bubble-row">
-          <div class="avatar">✦</div>
-          <div class="bubble bubble--slim typing"><i /><i /><i /><span class="faint">正在理解你刚说的内容…</span></div>
         </div>
         </div>
 
@@ -147,68 +131,28 @@
       </div>
     </div>
 
-    <!-- 右侧面板：引用 / 知识关联共用一套抽屉，与对话并排，开着也能继续聊 -->
-    <aside v-if="drawerOpen" class="ref-panel" :aria-label="drawerMode === 'knowledge' ? '知识关联' : '引用'">
+    <!-- 右侧面板：引用抽屉，与对话并排，开着也能继续聊 -->
+    <aside v-if="drawerOpen" class="ref-panel" aria-label="引用">
       <header class="ref-panel-head">
         <span class="ref-head-group">
-          <b>{{ drawerMode === "knowledge" ? "知识关联" : "搜索结果" }}</b>
-          <span v-if="drawerMode === 'knowledge' && knowledgePendingCount" class="ref-count">
-            {{ knowledgePendingCount }} 条待处理
-          </span>
+          <b>搜索结果</b>
         </span>
         <button type="button" class="ref-close" aria-label="关闭" @click="closeRefDrawer">✕</button>
       </header>
       <div class="ref-panel-body">
-        <!-- 引用模式：行内直接可点跳转 -->
-        <template v-if="drawerMode === 'refs'">
-          <button
-            v-for="item in refDrawer"
-            :key="`${item.type}-${item.id}`"
-            type="button"
-            class="ref-card"
-            @click="openRef(item)"
-          >
-            <div class="ref-card-head">
-              <span class="ref-kind">{{ refLabel(item.type) }}</span>
-              <b class="ref-title">{{ item.title }}</b>
-            </div>
-            <p v-if="refText(item)" class="ref-excerpt">{{ refText(item) }}</p>
-          </button>
-        </template>
-        <!-- 知识关联模式：逐条查看、关联或跳过，行间分割线与引用列表一致 -->
-        <template v-else>
-          <div
-            v-for="row in knowledgeRows"
-            :key="row.key"
-            class="ref-card knowledge-row"
-            :class="row.state"
-          >
-            <div class="ref-card-head">
-              <span class="ref-kind">知识</span>
-              <button
-                type="button"
-                class="knowledge-title"
-                :title="`查看「${row.title}」`"
-                @click="openKnowledge(row.knowledgeId)"
-              >
-                {{ row.title }}
-              </button>
-            </div>
-            <p v-if="knowledgeRowSummary(row.knowledgeId)" class="ref-excerpt">
-              {{ knowledgeRowSummary(row.knowledgeId) }}
-            </p>
-            <div class="knowledge-actions">
-              <template v-if="row.state === 'pending' || row.state === 'failed'">
-                <span v-if="row.state === 'failed'" class="knowledge-state failed">没有保存成功，可重试</span>
-                <button type="button" class="link-skip" @click="chooseLink(row, 'skip')">暂不关联</button>
-                <button type="button" class="btn sm primary" @click="chooseLink(row, 'accept')">关联到这次</button>
-              </template>
-              <span v-else-if="row.state === 'linking'" class="knowledge-state linking">关联中…</span>
-              <span v-else-if="row.state === 'linked'" class="knowledge-state linked">✓ 已关联</span>
-              <span v-else class="knowledge-state skipped">已跳过</span>
-            </div>
+        <button
+          v-for="item in refDrawer"
+          :key="`${item.type}-${item.id}`"
+          type="button"
+          class="ref-card"
+          @click="openRef(item)"
+        >
+          <div class="ref-card-head">
+            <span class="ref-kind">{{ refLabel(item.type) }}</span>
+            <b class="ref-title">{{ item.title }}</b>
           </div>
-        </template>
+          <p v-if="refText(item)" class="ref-excerpt">{{ refText(item) }}</p>
+        </button>
       </div>
     </aside>
   </div>
@@ -246,10 +190,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { isAbortError } from "@/api/conversation";
-import type { ConversationLink, ConversationMessage, ConversationPayload, ConversationRef } from "@/api/conversation";
+import type { ConversationMessage, ConversationRef } from "@/api/conversation";
 
-/** 知识候选行的完整状态机：pending 是后端链路的初始态，linking/failed 是前端瞬态 */
-type KnowledgeLinkState = "pending" | "linking" | "linked" | "skipped" | "failed";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
 import MessageRail from "@/components/chat/MessageRail.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
@@ -344,19 +286,17 @@ const isThread = computed(() => route.name === "conversation");
 
 const messages = computed(() =>
   (store.current?.messages ?? [])
-    .filter((message) => message.role !== "assistant" || Boolean(message.text?.trim()))
+    // 空文本的助手消息只在生成进行中保留（正是正在流式填充的那个气泡），其余时刻过滤
+    .filter(
+      (message) =>
+        message.role !== "assistant" || Boolean(message.text?.trim()) || store.sending,
+    )
     .map((message) => ({
       ...message,
       role: message.role === "assistant" ? ("ai" as const) : ("user" as const),
       refs: message.payload?.refs ?? [],
     })),
 );
-
-const showTyping = computed(() => {
-  if (!store.sending) return false;
-  const latest = [...(store.current?.messages ?? [])].reverse().find((item) => item.role === "assistant");
-  return !latest?.text?.trim();
-});
 
 const canDraft = computed(() => {
   const current = store.current;
@@ -413,13 +353,10 @@ const refSourceId = ref<number | null>(null);
 
 function openRefDrawer(messageId: number, items: ConversationRef[]) {
   // 再点同一条 = 收起
-  if (refSourceId.value === messageId && drawerMode.value === "refs") {
+  if (refSourceId.value === messageId) {
     closeRefDrawer();
     return;
   }
-  // 两种抽屉互斥：打开引用时收起知识关联，反之亦然
-  drawerMode.value = "refs";
-  knowledgeSourceId.value = null;
   refSourceId.value = messageId;
   // 复制一份，补全时不会改到原始消息的 payload
   refDrawer.value = items.map((item) => ({ ...item }));
@@ -427,104 +364,11 @@ function openRefDrawer(messageId: number, items: ConversationRef[]) {
 }
 
 function closeRefDrawer() {
-  drawerMode.value = null;
   refSourceId.value = null;
   refDrawer.value = [];
-  knowledgeSourceId.value = null;
 }
 
-/* ---------- 知识关联抽屉：流内胶囊占位，逐条处理，交互与引用抽屉同一语言 ---------- */
-
-const knowledgeSourceId = ref<number | null>(null);
-const drawerMode = ref<"refs" | "knowledge" | null>(null);
-const drawerOpen = computed(() => drawerMode.value !== null);
-
-/** 瞬态状态：linking / failed 由本地记录；linked / skipped 从 payload 读（choose 成功后 applyDetail 刷新） */
-const linkStatus = ref<Record<string, "linking" | "failed">>({});
-/** 抽屉打开时回查知识详情补一句话摘要（与引用抽屉 fillMissingRefs 同一策略），不新增接口 */
-const linkSummaries = ref<Record<number, string>>({});
-
-const knowledgeRows = computed(() => {
-  if (drawerMode.value !== "knowledge" || knowledgeSourceId.value === null) return [];
-  const links =
-    messages.value.find((message) => message.id === knowledgeSourceId.value)?.payload?.links ?? [];
-  return links.map((link) => {
-    const key = `${knowledgeSourceId.value}:${link.knowledgeId}`;
-    const transient = linkStatus.value[key] as KnowledgeLinkState | undefined;
-    const state: KnowledgeLinkState =
-      transient ?? (link.choice === "accept" ? "linked" : link.choice === "skip" ? "skipped" : "pending");
-    return { ...link, key, state };
-  });
-});
-
-const knowledgePendingCount = computed(() =>
-  knowledgeRows.value.filter(
-    (row) => row.state === "pending" || row.state === "linking" || row.state === "failed",
-  ).length,
-);
-
-/** 胶囊文案：待处理数量驱动四种说法（入参是 messages computed 映射后的行，role 已是 "ai"） */
-function linkSummary(message: { payload?: ConversationPayload | null }) {
-  const links = message.payload?.links ?? [];
-  const pending = links.filter((link) => !link.choice).length;
-  const linked = links.filter((link) => link.choice === "accept").length;
-  let label = "已处理知识建议";
-  if (pending > 0 && linked > 0) label = `还有 ${pending} 条知识待处理`;
-  else if (pending > 0) label = `发现 ${pending} 条待关联知识`;
-  else if (linked > 0) label = `已关联 ${linked} 条知识`;
-  return { total: links.length, label };
-}
-
-function toggleKnowledgeDrawer(messageId: number) {
-  // 再点同一条 = 收起
-  if (drawerMode.value === "knowledge" && knowledgeSourceId.value === messageId) {
-    closeRefDrawer();
-    return;
-  }
-  drawerMode.value = "knowledge";
-  refSourceId.value = null;
-  refDrawer.value = [];
-  knowledgeSourceId.value = messageId;
-  void fillLinkSummaries(messageId);
-}
-
-async function fillLinkSummaries(messageId: number) {
-  const links =
-    messages.value.find((message) => message.id === messageId)?.payload?.links ?? [];
-  await Promise.all(
-    links.map(async (link) => {
-      if (linkSummaries.value[link.knowledgeId]) return;
-      try {
-        const item = await library.fetchKnowledgeItem(String(link.knowledgeId));
-        if (item?.summary) linkSummaries.value[link.knowledgeId] = item.summary;
-      } catch {
-        // 取不到就只显示标题，不打断抽屉
-      }
-    }),
-  );
-}
-
-const knowledgeRowSummary = (id: number) => linkSummaries.value[id] ?? "";
-
-async function chooseLink(row: { knowledgeId: number; key: string }, choice: "accept" | "skip") {
-  const messageId = knowledgeSourceId.value;
-  if (messageId === null || linkStatus.value[row.key] === "linking") return;
-  linkStatus.value[row.key] = "linking";
-  try {
-    await store.choose(messageId, choice, row.knowledgeId);
-    // 成功后 payload.choice 已更新，行状态改由 payload 驱动
-  } catch (error) {
-    linkStatus.value[row.key] = "failed";
-    ui.toast(errorMessage(error, "选择没有保存"), "error");
-  } finally {
-    if (linkStatus.value[row.key] === "linking") delete linkStatus.value[row.key];
-  }
-}
-
-function openKnowledge(id: number) {
-  closeRefDrawer();
-  router.push(`/knowledge/${id}`);
-}
+const drawerOpen = computed(() => refSourceId.value !== null);
 
 /**
  * 历史消息的 refs 只存了 type/id/title（那时的 payload 没有摘要字段），
@@ -714,7 +558,7 @@ watch(
   () => store.current?.id,
   () => {
     showToBottom.value = false;
-    // 抽屉（引用 / 知识关联）是跟着某条消息走的，换对话必须收起
+    // 抽屉（引用）是跟着某条消息走的，换对话必须收起
     closeRefDrawer();
     linkStatus.value = {};
   },
@@ -734,6 +578,13 @@ watch(
 
 onMounted(async () => {
   window.addEventListener("resize", resizeComposer);
+  // 移动端视口/键盘适配：iPad、手机 Safari 的 100vh 是「大视口」，浏览器工具栏
+  // 会把容器底部（输入框）顶出屏幕；键盘弹出时也不改变布局视口、只缩小
+  // visualViewport。把可视高度写进容器上的 --vvh，配合 CSS 三级回退，
+  // 输入框始终钉在可视区底部（工具栏收起/展开、键盘弹出/收起都跟随）。
+  window.visualViewport?.addEventListener("resize", syncViewportHeight);
+  window.visualViewport?.addEventListener("scroll", syncViewportHeight);
+  syncViewportHeight();
   try {
     await store.refresh();
     const opening = typeof route.query.opening === "string" ? route.query.opening.trim() : "";
@@ -750,7 +601,25 @@ onMounted(async () => {
   }
 });
 
-onBeforeUnmount(() => window.removeEventListener("resize", resizeComposer));
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", resizeComposer);
+  window.visualViewport?.removeEventListener("resize", syncViewportHeight);
+  window.visualViewport?.removeEventListener("scroll", syncViewportHeight);
+});
+
+const dockRef = ref<HTMLElement | null>(null);
+
+/** 可视高度同步：键盘弹出（visualViewport 明显小于窗口）时写 --vvh，收起时移除回到 100dvh */
+function syncViewportHeight(): void {
+  const vv = window.visualViewport;
+  const el = dockRef.value;
+  if (!vv || !el) return;
+  if (window.innerHeight - vv.height > 120) {
+    el.style.setProperty("--vvh", `${vv.height}px`);
+  } else {
+    el.style.removeProperty("--vvh");
+  }
+}
 </script>
 
 <style scoped>
@@ -760,6 +629,12 @@ onBeforeUnmount(() => window.removeEventListener("resize", resizeComposer));
   flex-direction: column;
   box-sizing: border-box;
   height: calc(100vh - var(--topbar-h));
+  /* 100vh 在 iPad/手机 Safari 是「大视口」高度，浏览器工具栏占掉的部分
+     会把容器底部的输入框顶出屏幕且页面不可滚——移动端输入框「消失/无法固定」的根源。
+     dvh 随工具栏动态伸缩，是移动端对话布局的正确基准；不支持 dvh 的旧浏览器回退到上一行 */
+  height: calc(100dvh - var(--topbar-h));
+  /* 键盘弹出时 JS 把 visualViewport 高度写进 --vvh，容器缩到键盘上方 */
+  height: calc(var(--vvh, 100dvh) - var(--topbar-h));
   margin: calc(var(--main-pad-y) * -1) calc(var(--main-pad-x) * -1) -56px;
   /* 右侧不留内边距：滚动条贴着窗口右边线；消息列自己居中，不受影响 */
   padding: 0 0 12px var(--main-pad-x);
@@ -1182,79 +1057,12 @@ onBeforeUnmount(() => window.removeEventListener("resize", resizeComposer));
   line-height: 1.7;
 }
 
-/* 知识关联抽屉：行复用 ref-card 的分割线与 hover，仅补状态与操作 */
+/* 引用抽屉头部 */
 .ref-head-group {
   display: inline-flex;
   align-items: center;
   gap: 10px;
 }
-
-.ref-count {
-  color: var(--mute);
-  font-size: 12px;
-}
-
-.knowledge-row {
-  cursor: default;
-}
-
-.knowledge-row.skipped {
-  opacity: 0.55;
-}
-
-.knowledge-title {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.knowledge-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--line-1);
-}
-
-.knowledge-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-  /* 固定最小高度：状态切换时不引起行高跳动 */
-  min-height: 26px;
-}
-
-.link-skip {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: var(--mute);
-  font-size: 12px;
-  cursor: pointer;
-  transition: color 0.14s;
-}
-
-.link-skip:hover {
-  color: var(--ink);
-}
-
-.knowledge-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--mute);
-  transition: color 0.15s;
-}
-
-.knowledge-state.linked { color: var(--ok); }
-.knowledge-state.skipped { color: var(--faint); }
-.knowledge-state.failed { color: var(--danger); }
 
 .ref-title {
   max-width: 100%;

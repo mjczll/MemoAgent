@@ -9,8 +9,10 @@
       <div v-if="showWho" class="who small">{{ whoLabel }}</div>
       <!-- 气泡上方的附属信息，例如引用条数胶囊 -->
       <slot name="above" />
-      <div class="bubble" :class="{ 'bubble--slim': slim }">
-        <MarkdownView v-if="markdown && message.role !== 'user'" :text="message.text" />
+      <div class="bubble" :class="{ 'bubble--slim': typing || slim }">
+        <!-- 正在流式生成（发送或重新生成）时，原地显示思考动画 -->
+        <div v-if="typing" class="typing"><i /><i /><i /><span class="faint">正在思考…</span></div>
+        <MarkdownView v-else-if="markdown && message.role !== 'user'" :text="message.text" />
         <template v-else>{{ message.text }}</template>
       </div>
       <slot />
@@ -79,8 +81,10 @@ const props = withDefaults(
     markdown?: boolean;
     showWho?: boolean;
     whoLabel?: string;
+    /** 该气泡正在等待/接收流式内容：气泡内显示思考动画 */
+    typing?: boolean;
   }>(),
-  { markdown: true, showWho: false },
+  { markdown: true, showWho: false, typing: false },
 );
 
 const emit = defineEmits<{

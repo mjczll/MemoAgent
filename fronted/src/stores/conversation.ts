@@ -1,6 +1,5 @@
 import { defineStore } from "pinia";
 import {
-  chooseConversation,
   commitConversation,
   createConversation,
   deleteConversation,
@@ -320,11 +319,6 @@ export const useConversationStore = defineStore("conversation", {
       return null;
     },
 
-    async choose(messageId: number, choice: "accept" | "skip", knowledgeId?: number) {
-      if (!this.current) return;
-      this.applyDetail(await chooseConversation(this.current.id, messageId, choice, knowledgeId));
-    },
-
     async draft() {
       if (!this.current) return null;
       this.applyDetail(await draftConversation(this.current.id));
@@ -413,7 +407,7 @@ export const useConversationStore = defineStore("conversation", {
       return detail.id;
     },
 
-    /** 重新生成某条助手回复：先清空气泡再往里流，视觉上就是「它重新想一遍」 */
+    /** 重新生成某条助手回复：本地先删掉它之后的消息并清空气泡，视觉上就是「从这里重新想一遍」 */
     async regenerate(id: number, messageId: number) {
       if (this.controllers[id]) return;
       const controller = new AbortController();
@@ -421,11 +415,17 @@ export const useConversationStore = defineStore("conversation", {
       this.syncSending();
       const live = this.current?.messages.find((item) => item.id === messageId) ?? null;
       if (live) live.text = "";
+      // 与后端语义一致：以这条回复为截断点，它之后的对话立即从界面上消除
+      if (live && this.current?.id === id) {
+        const index = this.current.messages.indexOf(live);
+        if (index >= 0) this.current.messages.splice(index + 1);
+      }
       let turnId: string | null = null;
       let received = 0;
       try {
         const detail = await regenerateConversation(
           id,
+          messageId,
           (chunk) => {
             if (live) live.text += chunk;
             received += 1;
