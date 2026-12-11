@@ -76,6 +76,11 @@ export function useGraphEngine(opts: UseGraphEngineOptions = {}) {
     return engine.value?.getSelectedNode() ?? null;
   }
 
+  /** 用户是否手动缩放/拖动过相机（setData 会重置） */
+  function hasNavigated(): boolean {
+    return engine.value?.getUserNavigated() ?? false;
+  }
+
   onBeforeUnmount(() => {
     engine.value?.destroy();
     engine.value = null;
@@ -96,5 +101,6 @@ export function useGraphEngine(opts: UseGraphEngineOptions = {}) {
     zoomBy,
     replayGrowth,
     getSelectedNode,
+    hasNavigated,
   };
 }

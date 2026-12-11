@@ -317,7 +317,7 @@ const canvasHost = ref<HTMLElement | null>(null);
 // 选中状态必须落在响应式 ref 里：引擎内部的 selectedId 是普通字段，
 // 不接 onSelect 回调的话，点节点后任何依赖它的 computed 都不会重算（信息卡从不出现）
 const selectedNodeId = ref<string | null>(null);
-const { liveStats, mount, setData, setForces, setDisplay, select, restoreNodes, search, fitView, zoomBy, replayGrowth } = useGraphEngine({
+const { liveStats, mount, setData, setForces, setDisplay, select, restoreNodes, search, fitView, zoomBy, replayGrowth, hasNavigated } = useGraphEngine({
   onSelect: (id) => {
     selectedNodeId.value = id;
   },
@@ -620,7 +620,7 @@ watch(currentSettings, (value) => {
 watch(colorGroups, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch([typeFilter, orphansOnly, edgeFilter], () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(), 300); });
 watch(searchQuery, (q) => search(q));
-watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => fitView(50), 300); focusLocalNode(); });
+watch(graphData, () => { const d = buildInput(); setData(d.nodes, d.edges); setTimeout(() => { if (!hasNavigated()) fitView(50); }, 300); focusLocalNode(); });
 watch([isLocal, localId, localDepth, domain], () => { void loadGraph(); });
 
 /* ---- Mount ---- */
@@ -632,16 +632,22 @@ onMounted(async () => {
   const firstLoad = loadGraph();
   await mount(canvasHost.value);
   await firstLoad;
-  setForces({ ...forces });
+  // alpha 必须传 0：布局已在引擎内预跑到平衡态并冻结，这里只是把用户保存的
+  // 力度参数应用上去。默认 alpha 0.3 会重新唤醒模拟，节点在打开后一秒内漂移，
+  // 后续 300/500/1000ms 的 fitView 按漂移中的包围盒重算缩放目标，目标一变
+  // 相机就跳——正是「刚打开缩放顿挫」的元凶。
+  setForces({ ...forces }, 0);
   setDisplay({ ...display });
   search(searchQuery.value);
   const d = buildInput();
   setData(d.nodes, d.edges);
   focusLocalNode();
-  // 初始几次 fitView 让图居中：带相机飞行动画（用户反馈动效是预期行为，勿传 instant）
+  // 初始几次 fitView 让图居中：带相机飞行动画（用户反馈动效是预期行为，勿传 instant）。
+  // 补位 refit 必须给用户让位：只要用户已经手动缩放/拖动过相机，
+  // 就不能把他拉回适配视角（否则打开头一秒内缩放会被定时器弹回原大小）。
   fitView(50);
-  setTimeout(() => fitView(50), 500);
-  setTimeout(() => fitView(50), 1000);
+  setTimeout(() => { if (!hasNavigated()) fitView(50); }, 500);
+  setTimeout(() => { if (!hasNavigated()) fitView(50); }, 1000);
 });
 
 onBeforeUnmount(() => {

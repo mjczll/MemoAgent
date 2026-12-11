@@ -117,6 +117,8 @@ export class GraphEngine {
   private lastW = 0;
   private lastH = 0;
   private camAnimating = false;
+  /** 用户是否手动操作过相机（滚轮/按钮缩放、拖画布、捏合）。打开后的一次性补位 fitView 用它让位 */
+  private userNavigated = false;
 
   private forces: ForcesConfig = { center: 20, repulsion: 2000, attraction: 80, linkLength: 130 };
   private display: DisplayConfig = { showLabels: true, textOpacity: 0.9, nodeScale: 1, linkWidth: 1 };
@@ -222,6 +224,8 @@ export class GraphEngine {
 
   setData(nodes: GraphNodeInput[], edges: GraphEdgeInput[]): void {
     this.clear();
+    // 新数据意味着新的适配视角是预期行为，补位 refit 恢复生效
+    this.userNavigated = false;
     this.buildAdj(nodes, edges);
     this.simNodes = nodes.map((n) => ({
       id: n.id, label: n.label, type: n.type, domain: n.domain,
@@ -736,13 +740,20 @@ export class GraphEngine {
         if (hit) { vis = true; op = 1; fw = "600"; col = "#ededee"; emphasized = true; }
       }
 
-      t.text = n.label;
+      // 文字样式只在真正变化时才赋值：Pixi 的样式 setter 可能触发文本纹理
+      // 重新栅格化，每帧对几百个标题重复赋同样的值纯属浪费，还会拖慢
+      // 打开动画期间的帧率、加重顿挫。位置/缩放/透明度是廉价变换，照常每帧更新。
+      const styleKey = `${fs}|${fw}|${col}`;
+      if ((t as any)._styleKey !== styleKey) {
+        (t as any)._styleKey = styleKey;
+        t.style.fontSize = fs;
+        t.style.fontWeight = fw;
+        t.style.fill = col;
+      }
+      if (t.text !== n.label) t.text = n.label;
       const nr = n.size * 0.5 * this.display.nodeScale;
       t.position.set(n.x ?? 0, (n.y ?? 0) + nr + 4);
       t.scale.set(invZ);
-      t.style.fontSize = fs;
-      t.style.fill = col;
-      t.style.fontWeight = fw;
       t.alpha = vis ? op * (emphasized ? 1 : zoomFade) : 0;
     }
   }
@@ -837,10 +848,13 @@ export class GraphEngine {
 
   private lerpCam(): void {
     if (!this.camAnimating) return;
-    const e = 0.12;
-    this.cam.x += (this.camTarget.x - this.cam.x) * e;
-    this.cam.y += (this.camTarget.y - this.cam.y) * e;
-    this.cam.zoom += (this.camTarget.zoom - this.cam.zoom) * e;
+    // 帧率无关的指数缓动：固定每帧 0.12 在掉帧时会一步跳很远——刚打开时
+    // 引擎忙于建节点、首帧帧率不稳，动画就表现为顿挫。按 deltaMS 折算，
+    // 无论帧率怎么波动，每秒推进量恒定、步长均匀。
+    const k = 1 - Math.pow(0.88, this.app.ticker.deltaMS / 16.6667);
+    this.cam.x += (this.camTarget.x - this.cam.x) * k;
+    this.cam.y += (this.camTarget.y - this.cam.y) * k;
+    this.cam.zoom += (this.camTarget.zoom - this.cam.zoom) * k;
     if (
       Math.abs(this.cam.x - this.camTarget.x) < 0.5 &&
       Math.abs(this.cam.y - this.camTarget.y) < 0.5 &&
@@ -901,10 +915,15 @@ export class GraphEngine {
   }
 
   zoomBy(factor: number, cx?: number, cy?: number): void {
+    this.userNavigated = true;
     const nz = Math.min(Math.max(this.camTarget.zoom * factor, 0.1), 5);
     if (cx !== undefined && cy !== undefined) {
-      const wx = (cx - this.cam.x) / this.cam.zoom;
-      const wy = (cy - this.cam.y) / this.cam.zoom;
+      // 锚点必须基于 camTarget 而不是 cam：刚打开时 fitView 的缓动还在路上，
+      // cam 一直在追目标——用 cam 算锚点等于把缩放中心定在一个移动点上，
+      // 每格滚轮都换锚点，产生「刚打开缩放顿挫」。camTarget 在未动画时与 cam
+      // 相等（行为不变），动画中则从目标状态平滑重定锚，缓动连贯不跳。
+      const wx = (cx - this.camTarget.x) / this.camTarget.zoom;
+      const wy = (cy - this.camTarget.y) / this.camTarget.zoom;
       this.camTarget.x = cx - wx * nz;
       this.camTarget.y = cy - wy * nz;
     }
@@ -939,6 +958,7 @@ export class GraphEngine {
       this.lastMouse = { x: e.clientX, y: e.clientY };
       if (this.panning) {
         panMoved = true;
+        this.userNavigated = true;
         this.cam.x += e.clientX - this.panLast.x;
         this.cam.y += e.clientY - this.panLast.y;
         this.camTarget.x = this.cam.x;
@@ -990,6 +1010,7 @@ export class GraphEngine {
     c.addEventListener("touchmove", (e: TouchEvent) => {
       e.preventDefault();
       if (e.touches.length === 1 && this.panning) {
+        this.userNavigated = true;
         const t = e.touches[0];
         this.cam.x += t.clientX - this.panLast.x;
         this.cam.y += t.clientY - this.panLast.y;
@@ -1100,6 +1121,11 @@ export class GraphEngine {
 
   getStats(): { nodes: number; edges: number } {
     return { nodes: this.simNodes.length, edges: this.simEdges.length };
+  }
+
+  /** 用户是否手动缩放/拖动过相机（setData 会重置） */
+  getUserNavigated(): boolean {
+    return this.userNavigated;
   }
 
   destroy(): void {

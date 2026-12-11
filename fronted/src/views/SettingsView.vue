@@ -28,90 +28,107 @@
         <p class="pane-foot">最近更新 {{ lastUpdatedText }}</p>
       </section>
 
-      <!-- Obsidian：整个页面唯一的主操作 -->
+      <!-- Obsidian：整个页面唯一的主操作。移动端本机没有 Obsidian，交互区（状态/导入/连接）
+           一概不渲染——只保留下载 Markdown 包这条真正可用的导出方式，避免模棱两可的「已连接」 -->
       <section class="pane">
         <h2 class="pane-title">Obsidian</h2>
 
-        <div class="status">
-          <span class="dot" :class="obsidianStatus.tone" />
-          <div class="status-main">
-            <div class="item-label">{{ obsidianStatus.label }}</div>
-            <div class="item-hint">{{ obsidianStatus.hint }}</div>
-          </div>
-        </div>
-
-        <template v-if="plugin.paired">
-          <button
-            class="btn primary lg block action"
-            :disabled="importing || obsidianBusy"
-            @click="startPluginImport"
-          >
-            {{ importButtonText }}
-          </button>
-
-          <div v-if="task" class="stack" style="gap: 6px">
-            <div
-              style="height: 4px; border-radius: 999px; background: var(--line-2); overflow: hidden"
-            >
-              <div
-                :style="{
-                  width: progressPercent + '%',
-                  height: '100%',
-                  background: taskFailed ? 'var(--danger)' : 'var(--accent)',
-                  transition: 'width .2s ease',
-                }"
-              />
-            </div>
-            <p class="item-hint" style="margin: 0">{{ taskText }}</p>
-            <p
-              v-if="task.problems?.length"
-              class="item-hint"
-              style="margin: 0; color: var(--danger); word-break: break-all"
-            >
-              首个问题：{{ task.problems[0]?.path
-              }}<template v-if="task.problems[0]?.error">（{{ task.problems[0]?.error }}）</template>
-            </p>
-          </div>
-
-          <p
-            v-if="plugin.lastActiveAt && !pluginOnline && !importing"
-            class="item-hint"
-            style="margin: 0"
-          >
-            打开 Obsidian 后，未完成的任务会自动继续。
-          </p>
-
-          <p class="pane-foot">
-            <template v-if="lastSync">最近同步 {{ formatSyncTime(lastSync.at) }} 写入 {{ lastSync.success }} 篇</template>
-            <template v-else>还没有从这个设备同步过</template>
-            <span class="sep"></span>
-            <button class="link-btn" @click="connectObsidian">重新连接</button>
-          </p>
-        </template>
-
-        <template v-else>
-          <button class="btn primary lg block action" :disabled="installing" @click="connectObsidian">
-            {{ installing ? "正在准备…" : "连接 Obsidian" }}
-          </button>
-          <p class="pane-foot">
-            连一次，之后点一下就写进你电脑上 Obsidian 的 MemoAgent/ 目录。不用选目录，也不用记服务器地址。
-          </p>
-        </template>
-
-        <details class="more">
-          <summary>其他导入方式</summary>
-          <div class="stack" style="gap: 8px; margin-top: 10px">
+        <template v-if="isMobile">
+          <div class="stack" style="gap: 8px">
             <p class="item-hint" style="margin: 0">
-              没装 Obsidian、或想自己决定放在哪里：下载 Markdown 包，解压到任意目录。
+              导入 Obsidian 需要在电脑端完成。这里下载 Markdown 包，可用手机版 Obsidian 或任意 Markdown 应用查看。
             </p>
-            <button class="btn sm" :disabled="obsidianBusy" @click="exportObsidianZip">
+            <button class="btn sm block" :disabled="obsidianBusy" @click="exportObsidianZip">
               下载 Markdown 包（{{ obsidian.total }} 篇）
             </button>
             <p v-if="obsidianError" class="item-hint" style="margin: 0; color: var(--danger)">
               {{ obsidianError }}
             </p>
           </div>
-        </details>
+        </template>
+
+        <template v-else>
+          <div class="status">
+            <span class="dot" :class="obsidianStatus.tone" />
+            <div class="status-main">
+              <div class="item-label">{{ obsidianStatus.label }}</div>
+              <div class="item-hint">{{ obsidianStatus.hint }}</div>
+            </div>
+          </div>
+
+          <template v-if="plugin.paired">
+            <button
+              class="btn primary lg block action"
+              :disabled="importing || obsidianBusy"
+              @click="startPluginImport"
+            >
+              {{ importButtonText }}
+            </button>
+
+            <div v-if="task" class="stack" style="gap: 6px">
+              <div
+                style="height: 4px; border-radius: 999px; background: var(--line-2); overflow: hidden"
+              >
+                <div
+                  :style="{
+                    width: progressPercent + '%',
+                    height: '100%',
+                    background: taskFailed ? 'var(--danger)' : 'var(--accent)',
+                    transition: 'width .2s ease',
+                  }"
+                />
+              </div>
+              <p class="item-hint" style="margin: 0">{{ taskText }}</p>
+              <p
+                v-if="task.problems?.length"
+                class="item-hint"
+                style="margin: 0; color: var(--danger); word-break: break-all"
+              >
+                首个问题：{{ task.problems[0]?.path
+                }}<template v-if="task.problems[0]?.error">（{{ task.problems[0]?.error }}）</template>
+              </p>
+            </div>
+
+            <p
+              v-if="plugin.lastActiveAt && !pluginOnline && !importing"
+              class="item-hint"
+              style="margin: 0"
+            >
+              打开 Obsidian 后，未完成的任务会自动继续。
+            </p>
+
+            <p class="pane-foot">
+              <template v-if="lastSync">最近同步 {{ formatSyncTime(lastSync.at) }} 写入 {{ lastSync.success }} 篇</template>
+              <template v-else>还没有从这个设备同步过</template>
+              <span class="sep"></span>
+              <button class="link-btn" @click="connectObsidian">重新连接</button>
+            </p>
+          </template>
+
+          <template v-else>
+            <button class="btn primary lg block action" :disabled="installing" @click="connectObsidian">
+              {{ installing ? "正在准备…" : "连接 Obsidian" }}
+            </button>
+            <p class="pane-foot">
+              连一次，之后点一下就写进你电脑上 Obsidian 的 MemoAgent/ 目录。不用选目录，也不用记服务器地址。
+            </p>
+          </template>
+
+          <details class="more">
+            <summary>其他导入方式</summary>
+            <div class="stack" style="gap: 8px; margin-top: 10px">
+              <p class="item-hint" style="margin: 0">
+                没装 Obsidian、或想自己决定放在哪里：下载 Markdown 包，解压到任意目录。
+              </p>
+              <button class="btn sm" :disabled="obsidianBusy" @click="exportObsidianZip">
+                下载 Markdown 包（{{ obsidian.total }} 篇）
+              </button>
+              <p v-if="obsidianError" class="item-hint" style="margin: 0; color: var(--danger)">
+                {{ obsidianError }}
+              </p>
+            </div>
+          </details>
+        </template>
       </section>
 
       <!-- 高级：尽量不出现在视线中心 -->
@@ -244,6 +261,17 @@ const obsidian = ref<ObsidianPreview>({ diaries: 0, experiences: 0, knowledge: 0
 const obsidianBusy = ref(false);
 const obsidianError = ref("");
 
+/* ---- 设备能力：浏览器探测不到本机是否装了 Obsidian（沙箱限制），----
+ * 只能退而求其次按「触屏 / 窄屏」判定移动端：这类设备上写盘动作
+ * （连插件、直写 Vault）都不在本机发生，导出入口要换位成 Markdown 包下载。 */
+const mobileQuery = window.matchMedia("(pointer: coarse), (max-width: 768px)");
+const isMobile = ref(mobileQuery.matches);
+const onMobileChange = (event: MediaQueryListEvent) => {
+  isMobile.value = event.matches;
+};
+mobileQuery.addEventListener("change", onMobileChange);
+onBeforeUnmount(() => mobileQuery.removeEventListener("change", onMobileChange));
+
 /** 数据区「最近更新」：三类资产里最新的一个时间 */
 const lastUpdatedText = computed(() => {
   const stamps: number[] = [];
@@ -356,7 +384,8 @@ const idleText = computed(() => {
   return `${Math.round(hours / 24)} 天前`;
 });
 
-/** 状态只留一份语义：标题说「连没连上」，说明说「绑的是哪个库」 */
+/** 状态只留一份语义：标题说「连没连上」，说明说「绑的是哪个库」。
+ * 只在桌面端渲染——移动端整个 Obsidian 交互区都不出现，不存在「已连接桌面端」这种含混表述。 */
 const obsidianStatus = computed(() => {
   const current = plugin.value;
   if (!current.paired) {
