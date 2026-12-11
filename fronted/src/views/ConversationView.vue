@@ -92,7 +92,7 @@
 
         <div v-if="showTyping" class="bubble-row">
           <div class="avatar">✦</div>
-          <div class="bubble typing"><i /><i /><i /><span class="faint small">正在理解你刚说的内容…</span></div>
+          <div class="bubble bubble--slim typing"><i /><i /><i /><span class="faint">正在理解你刚说的内容…</span></div>
         </div>
         </div>
 

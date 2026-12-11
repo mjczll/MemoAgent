@@ -42,7 +42,7 @@ memoagent:
       base-url: ${MEMOAGENT_OLLAMA_BASE_URL:http://localhost:11434}
       # Ollama 不校验密钥，但这个客户端要求值非空
       api-key: ollama
-      model: ${MEMOAGENT_OLLAMA_MODEL:gemma4:latest}
+      model: ${MEMOAGENT_OLLAMA_MODEL:qwen3.5:4b}
       # 本地模型指令遵循弱一些，温度调低更稳
       temperature: 0.2
 
