@@ -26,6 +26,17 @@ const { createHash, randomUUID } = require("crypto");
 
 /** 所有笔记都写在这个子目录下，绝不碰 Vault 其它位置 */
 const ROOT = "MemoAgent";
+/**
+ * 唯一例外：类型配色 CSS 片段。必须放进 .obsidian/snippets/ 才会被 Obsidian 加载，
+ * 与后端 ObsidianPaths.SNIPPET_PATH 保持一致。
+ */
+const SNIPPET_PATH = ".obsidian/snippets/MemoAgent-colors.css";
+const SNIPPET_NAME = "MemoAgent-colors";
+/**
+ * 关系图谱的配色配置文件。图谱是 canvas 渲染，CSS 片段管不到节点颜色，
+ * 配色要合并进 graph.json 的 colorGroups（先匹配先生效）。与后端 ObsidianPaths.GRAPH_PATH 一致。
+ */
+const GRAPH_PATH = ".obsidian/graph.json";
 /** 每处理多少篇上报一次进度 */
 const PROGRESS_EVERY = 10;
 /** 长轮询挂起时长：有任务立刻返回，没有就等这么久再重发。20 秒给代理的读超时留足余量 */
@@ -229,6 +240,30 @@ async function applyFile(app, file) {
   const path = normalizePath(file.path);
   const baseline = file.lastSyncedHash || "";
 
+  // 配色片段在 .obsidian 隐藏目录里，走 adapter 直写（vault.create 对隐藏目录不可靠）；
+  // 内容是后端渲染产物，以 MemoAgent 为准，本地不一致就覆盖
+  if (path === normalizePath(SNIPPET_PATH)) {
+    const adapter = app.vault.adapter;
+    const remote = file.content == null ? "" : file.content;
+    await adapter.mkdir(".obsidian/snippets").catch(() => undefined);
+    let local = null;
+    try {
+      local = await adapter.read(path);
+    } catch (error) {
+      local = null;
+    }
+    if (local === remote) {
+      return { path, status: "SKIPPED" };
+    }
+    await adapter.write(path, remote);
+    return { path, status: "SUCCESS" };
+  }
+
+  // graph.json 是 Obsidian 的图谱视图设置，绝不能整体覆盖；只替换 MemoAgent 托管的分组
+  if (path === normalizePath(GRAPH_PATH)) {
+    return applyGraphGroups(app, file);
+  }
+
   if (file.opType === "DELETE") {
     const target = app.vault.getAbstractFileByPath(path);
     if (!(target instanceof TFile)) {
@@ -283,6 +318,65 @@ async function applyFile(app, file) {
   return { path, status: "SUCCESS" };
 }
 
+/**
+ * 把 MemoAgent 生成的图谱分组合并进本地 graph.json：
+ * 先剔除上一轮的托管分组，再前置新分组（图谱分组先匹配先生效，放最前才能压过用户的通用分组），
+ * 用户手动配置的其它分组原样保留。
+ */
+async function applyGraphGroups(app, file) {
+  let incoming;
+  try {
+    incoming = JSON.parse(file.content == null ? "[]" : file.content);
+  } catch (error) {
+    throw new Error("图谱配色数据不是合法 JSON");
+  }
+  if (!Array.isArray(incoming)) {
+    throw new Error("图谱配色数据格式不对");
+  }
+
+  const adapter = app.vault.adapter;
+  let root = null;
+  try {
+    root = JSON.parse(await adapter.read(GRAPH_PATH));
+  } catch (error) {
+    root = null;
+  }
+  if (!root || typeof root !== "object" || Array.isArray(root)) {
+    root = {};
+  }
+
+  const rest = Array.isArray(root.colorGroups)
+    ? root.colorGroups.filter((group) => group && !isManagedQuery(group.query))
+    : [];
+  root.colorGroups = [...incoming, ...rest];
+  const merged = JSON.stringify(root, null, 2);
+
+  let local = null;
+  try {
+    local = await adapter.read(GRAPH_PATH);
+  } catch (error) {
+    local = null;
+  }
+  if (local === merged) {
+    return { path: normalizePath(GRAPH_PATH), status: "SKIPPED" };
+  }
+  await adapter.mkdir(".obsidian").catch(() => undefined);
+  await adapter.write(GRAPH_PATH, merged);
+  return { path: normalizePath(GRAPH_PATH), status: "SUCCESS" };
+}
+
+/** MemoAgent 托管的图谱分组查询前缀；与后端 MarkdownRenderer 保持一致 */
+function isManagedQuery(query) {
+  if (typeof query !== "string") {
+    return false;
+  }
+  return (
+    query.startsWith("tag:#类型/") ||
+    query.startsWith("tag:#领域/") ||
+    query.startsWith('path:"MemoAgent/')
+  );
+}
+
 /** 递归建目录：不要求用户提前手动建好 Diary / Experience / Knowledge */
 async function ensureFolder(app, filePath) {
   const segments = filePath.split("/");
@@ -299,6 +393,10 @@ async function ensureFolder(app, filePath) {
 }
 
 function isSafePath(path) {
+  // 白名单配置文件：路径固定、由后端渲染产出，其余 MemoAgent/ 之外的路径一律拒绝
+  if (path === SNIPPET_PATH || path === GRAPH_PATH) {
+    return true;
+  }
   if (!path || !path.startsWith(`${ROOT}/`) || !path.endsWith(".md")) {
     return false;
   }
@@ -480,7 +578,12 @@ class MemoAgentPlugin extends Plugin {
         api.progress(task.taskId, progress),
       );
       await api.complete(task.taskId, outcome);
+      this.enableColorSnippet();
       new Notice(describeOutcome(outcome), 6000);
+      if (outcome.files.some((item) => item.path === GRAPH_PATH && item.status === "SUCCESS")) {
+        // graph.json 被 Obsidian 缓存在内存里，关闭时会整体写回——不重载的话这次配色会被旧配置冲掉
+        new Notice("MemoAgent：图谱配色已更新，重载 Obsidian 后生效", 9000);
+      }
       this.lastError = "";
       return true;
     } catch (error) {
@@ -510,6 +613,22 @@ class MemoAgentPlugin extends Plugin {
       await this.execute(task);
     } catch (error) {
       await this.reportError(error);
+    }
+  }
+
+  /**
+   * 启用类型配色片段。每次任务完成后调用一次：幂等且便宜，
+   * 同时兜住「文件早已同步过、本次 SKIPPED」的情况（比如用户手动关过片段，重新导入即恢复）。
+   */
+  enableColorSnippet() {
+    const customCss = this.app.customCss;
+    if (!customCss || typeof customCss.setCssEnabledStatus !== "function") {
+      return;
+    }
+    try {
+      customCss.setCssEnabledStatus(SNIPPET_NAME, true);
+    } catch (error) {
+      // 启用失败不影响导入本身，用户可到 设置 → 外观 → CSS 片段 手动打开
     }
   }
 

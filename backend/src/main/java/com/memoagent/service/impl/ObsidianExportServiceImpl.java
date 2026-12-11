@@ -1,6 +1,11 @@
 package com.memoagent.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.memoagent.common.CurrentUser;
 import com.memoagent.entity.Diary;
 import com.memoagent.entity.DiaryDiary;
@@ -29,6 +34,7 @@ import com.memoagent.mapper.KnowledgeTagMapper;
 import com.memoagent.mapper.TagMapper;
 import com.memoagent.obsidian.Digests;
 import com.memoagent.obsidian.MarkdownRenderer;
+import com.memoagent.obsidian.ObsidianPaths;
 import com.memoagent.obsidian.ObsidianVaultLocator;
 import com.memoagent.obsidian.RenderedNote;
 import com.memoagent.service.ObsidianExportService;
@@ -58,6 +64,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.zip.Deflater;
@@ -78,6 +85,15 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
 
     private static final String ROOT = "MemoAgent";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    /** graph.json 的合并/序列化器。 */
+    private static final ObjectMapper GRAPH_MAPPER = new ObjectMapper();
+
+    /**
+     * MemoAgent 托管的图谱分组查询前缀。与 MarkdownRenderer、插件 main.js 三处保持一致：
+     * 合并 graph.json 时只替换命中这些前缀的分组，用户在图谱里手动配置的其它分组原样保留。
+     */
+    private static final String[] MANAGED_QUERY_PREFIXES = MarkdownRenderer.MANAGED_QUERY_PREFIXES;
 
     private final DiaryMapper diaryMapper;
     private final ExperienceMapper experienceMapper;
@@ -173,9 +189,24 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
             }
         }
 
+        // 领域集合：枢纽笔记与图谱配色都用它（空白领域归入「未分类」，保证每条资产都有归属）
+        Set<String> domains = new TreeSet<>();
+        for (Experience experience : experiences) {
+            domains.add(domainOf(experience.getDomain()));
+        }
+        for (Knowledge knowledge : knowledgeList) {
+            domains.add(domainOf(knowledge.getDomain()));
+        }
+
+        // 第零步：领域枢纽名先入册——[[..]] 全库范围解析，枢纽与资产同名会歧义，先到先得
+        Set<String> used = new HashSet<>();
+        Map<String, String> hubNames = new LinkedHashMap<>();
+        for (String domain : domains) {
+            hubNames.put(domain, register(used, fileNameOf(domain, "领域"), 0L));
+        }
+
         // 第一步：先定文件名。双链必须写目标笔记的文件名，所以渲染前得先有完整映射。
         // 全局去重（跨目录也算），因为 Obsidian 的 [[...]] 是全库范围解析，同名笔记会歧义。
-        Set<String> used = new HashSet<>();
         Map<Long, String> diaryNames = new LinkedHashMap<>();
         for (Diary diary : diaries) {
             String prefix = diary.getDiaryDate() == null ? "" : DATE.format(diary.getDiaryDate()) + " ";
@@ -197,6 +228,10 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
         List<RenderedNote> notes = new ArrayList<>();
         notes.add(note(ROOT + "/README.md", MarkdownRenderer.readme(
                 LocalDateTime.now(), diaries.size(), experiences.size(), knowledgeList.size()), "readme", null));
+        // 配色片段：Obsidian 原生不给笔记着色，靠 .obsidian/snippets/ 里的 CSS 给目录与类型标签着色
+        notes.add(note(ObsidianPaths.SNIPPET_PATH, MarkdownRenderer.colorsCss(), "snippet", null));
+        // 图谱配色：图谱是 canvas 渲染，CSS 管不到节点，走 graph.json 的 colorGroups 颜色分组
+        notes.add(note(ObsidianPaths.GRAPH_PATH, MarkdownRenderer.graphColorGroups(), "graph", null));
 
         for (Diary diary : diaries) {
             String content = MarkdownRenderer.diary(diary,
@@ -222,6 +257,30 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
             notes.add(note(ROOT + "/Knowledge/" + knowledgeNames.get(knowledge.getId()) + ".md", content,
                     "knowledge", knowledge.getId()));
         }
+
+        // 领域枢纽笔记：该领域的经验/知识链接汇聚到一篇，Obsidian 图谱里形成「领域中心」；
+        // 日记只连经验、枢纽连线最多，力导向布局自然形成「领域居中、日记最外圈」的辐射拓扑
+        Map<String, List<String>> hubExperienceLinks = new LinkedHashMap<>();
+        for (Experience experience : experiences) {
+            String link = MarkdownRenderer.link(experienceNames.get(experience.getId()));
+            if (link != null) {
+                hubExperienceLinks.computeIfAbsent(domainOf(experience.getDomain()), key -> new ArrayList<>()).add(link);
+            }
+        }
+        Map<String, List<String>> hubKnowledgeLinks = new LinkedHashMap<>();
+        for (Knowledge knowledge : knowledgeList) {
+            String link = MarkdownRenderer.link(knowledgeNames.get(knowledge.getId()));
+            if (link != null) {
+                hubKnowledgeLinks.computeIfAbsent(domainOf(knowledge.getDomain()), key -> new ArrayList<>()).add(link);
+            }
+        }
+        for (String domain : domains) {
+            notes.add(note(ROOT + "/领域/" + hubNames.get(domain) + ".md",
+                    MarkdownRenderer.domainHub(domain,
+                            hubExperienceLinks.getOrDefault(domain, List.of()),
+                            hubKnowledgeLinks.getOrDefault(domain, List.of())),
+                    "domain", null));
+        }
         return notes;
     }
 
@@ -242,8 +301,12 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
         try (ByteArrayOutputStream buffer = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(buffer, StandardCharsets.UTF_8)) {
             zip.setLevel(Deflater.DEFAULT_COMPRESSION);
-            for (ObsidianNoteVO item : notes) {
-                zip.putNextEntry(new ZipEntry(item.getPath()));
+        for (ObsidianNoteVO item : notes) {
+            if (ObsidianPaths.GRAPH_PATH.equals(item.getPath())) {
+                // 图谱配色必须与用户现有 graph.json 合并；zip 是手动放置的通道，整体覆盖会毁掉用户的图谱设置，不进包
+                continue;
+            }
+            zip.putNextEntry(new ZipEntry(item.getPath()));
                 zip.write(item.getContent().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
             }
@@ -289,14 +352,29 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
         result.setTotal(items.size());
 
         String firstError = null;
+        boolean graphChanged = false;
         for (ObsidianNoteVO item : items) {
-            Path target = root.resolve(item.getPath().substring(ROOT.length() + 1)).normalize();
-            if (!target.startsWith(root)) {
+            Path target;
+            if (item.getPath().startsWith(ROOT + "/")) {
+                target = root.resolve(item.getPath().substring(ROOT.length() + 1)).normalize();
+            } else {
+                // 白名单路径（.obsidian/ 下的配置文件）属于 Vault 级配置，相对 Vault 根落盘
+                target = vault.resolve(item.getPath()).normalize();
+            }
+            if (!target.startsWith(vault)) {
                 // 渲染产物里出现越界路径说明有 bug，整单拒绝，绝不写到 Vault 外面
                 throw new IllegalStateException("导出路径越界：" + item.getPath());
             }
             try {
-                if (writeIfChanged(target, item.getContent())) {
+                boolean written;
+                if (ObsidianPaths.GRAPH_PATH.equals(item.getPath())) {
+                    // graph.json 是 Obsidian 的设置文件，只能合并不能覆盖
+                    written = mergeGraphGroups(vault, item.getContent());
+                    graphChanged |= written;
+                } else {
+                    written = writeIfChanged(target, item.getContent());
+                }
+                if (written) {
                     result.setWritten(result.getWritten() + 1);
                 } else {
                     result.setSkipped(result.getSkipped() + 1);
@@ -312,6 +390,11 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
         }
         if (result.getFailed() > 0) {
             result.setMessage(result.getFailed() + " 篇写入失败" + (firstError == null ? "" : "：" + firstError));
+        }
+        if (graphChanged) {
+            // Obsidian 运行中把 graph.json 缓存在内存里，关闭时会整体写回——不重载的话这次配色会被旧配置冲掉
+            result.setMessage((result.getMessage() == null || result.getMessage().isEmpty()
+                    ? "" : result.getMessage() + "；") + "图谱配色已更新，重载 Obsidian 后生效");
         }
         log.info("Obsidian 写入 {}：写 {} / 跳过 {} / 失败 {}",
                 vault, result.getWritten(), result.getSkipped(), result.getFailed());
@@ -358,6 +441,75 @@ public class ObsidianExportServiceImpl implements ObsidianExportService {
         } catch (InvalidPathException exception) {
             throw BusinessException.badRequest("路径不合法：" + value);
         }
+    }
+
+    /**
+     * 把 MemoAgent 生成的图谱分组合并进 Vault 现有 graph.json：
+     * 先剔除上一轮的托管分组，再前置新分组（图谱分组先匹配先生效，放最前才能压过用户通用分组），
+     * 用户手动配置的其它分组原样保留。graph.json 缺失时从零创建。
+     * 返回 true 表示文件真的变了。
+     */
+    private boolean mergeGraphGroups(Path vault, String incomingJson) throws IOException {
+        Path graphFile = vault.resolve(".obsidian").resolve("graph.json");
+        try {
+            JsonNode incoming = GRAPH_MAPPER.readTree(incomingJson);
+            if (!(incoming instanceof ArrayNode incomingGroups)) {
+                log.warn("图谱配色产物不是数组，跳过合并");
+                return false;
+            }
+            ObjectNode root;
+            if (Files.isRegularFile(graphFile)) {
+                JsonNode parsed = GRAPH_MAPPER.readTree(Files.readAllBytes(graphFile));
+                if (!(parsed instanceof ObjectNode objectNode)) {
+                    // 图谱配置损坏/非对象：宁可跳过也不能拿半份数据覆盖
+                    log.warn("graph.json 不是 JSON 对象，跳过图谱配色合并：{}", graphFile);
+                    return false;
+                }
+                root = objectNode;
+            } else {
+                root = GRAPH_MAPPER.createObjectNode();
+            }
+
+            List<JsonNode> kept = new ArrayList<>();
+            JsonNode existing = root.get("colorGroups");
+            if (existing != null && existing.isArray()) {
+                for (JsonNode group : existing) {
+                    if (!isManagedQuery(group)) {
+                        kept.add(group);
+                    }
+                }
+            }
+            ArrayNode groups = GRAPH_MAPPER.createArrayNode();
+            groups.addAll(incomingGroups);
+            kept.forEach(groups::add);
+            root.set("colorGroups", groups);
+            return writeIfChanged(graphFile, GRAPH_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(root));
+        } catch (JsonProcessingException exception) {
+            log.warn("图谱配色合并失败，已跳过：{}", exception.getMessage());
+            return false;
+        }
+    }
+
+    /** 分组的 query 命中任一托管前缀，就视为 MemoAgent 生成的、可以被替换的分组。 */
+    private boolean isManagedQuery(JsonNode group) {
+        JsonNode query = group == null ? null : group.get("query");
+        if (query == null || !query.isTextual()) {
+            return false;
+        }
+        String value = query.asText();
+        for (String prefix : MANAGED_QUERY_PREFIXES) {
+            if (value.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 空白领域归入「未分类」，与项目图谱的织网语义一致。 */
+    private static final String UNCLASSIFIED = "未分类";
+
+    private static String domainOf(String domain) {
+        return domain == null || domain.isBlank() ? UNCLASSIFIED : domain.trim();
     }
 
     /** 内容与磁盘逐字节一致就跳过；返回 true 表示这次真的写了。 */

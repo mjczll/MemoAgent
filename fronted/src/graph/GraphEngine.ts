@@ -253,23 +253,101 @@ export class GraphEngine {
   /* ---- d3-force ---- */
 
   private initSim(): void {
-    const n = this.simNodes.length || 1;
-    // 有连接的节点放在外圈，孤立节点放在内圈
-    const connected = this.simNodes.filter((nd) => nd.degree > 0);
-    const isolated = this.simNodes.filter((nd) => nd.degree === 0);
-    const outerR = Math.min(250, Math.sqrt(n) * 35);
-    const innerR = Math.min(80, Math.sqrt(n) * 10);
+    // 「领域中心辐射」布局：领域钉在中心圈、经验/知识围绕各自领域成簇、日记推到最外圈。
+    // 领域节点在物理模拟中固定（fx/fy），簇结构不会被斥力冲散。
+    const domains = this.simNodes.filter((nd) => nd.type === "domain");
+    const midNodes = this.simNodes.filter((nd) => nd.type === "experience" || nd.type === "knowledge");
+    const diaryNodes = this.simNodes.filter((nd) => nd.type === "diary" || (nd.type !== "domain" && nd.degree === 0));
+    const domainSet = new Set(domains);
+    const midSet = new Set(midNodes);
+    const diarySet = new Set(diaryNodes);
+    const rest = this.simNodes.filter((nd) => !domainSet.has(nd) && !midSet.has(nd) && !diarySet.has(nd));
 
-    connected.forEach((node, i) => {
-      const angle = (2 * Math.PI * i) / (connected.length || 1);
-      node.x = Math.cos(angle) * outerR;
-      node.y = Math.sin(angle) * outerR;
+    // 领域环半径按领域数给足弧长（每簇约 320px），领域再多也互不挤压；
+    // 旧版把所有领域挤在 ~66px 的小圈上，簇与簇直接糊成一团
+    const domainR = domains.length <= 1 ? 0 : Math.min(640, Math.max(200, (domains.length * 320) / (2 * Math.PI)));
+    const outerR = domainR + 430;
+
+    const placeRing = (list: SimNode[], radius: number): void => {
+      list.forEach((node, i) => {
+        const angle = (2 * Math.PI * i) / (list.length || 1);
+        node.x = Math.cos(angle) * radius;
+        node.y = Math.sin(angle) * radius;
+      });
+    };
+
+    // 领域落位并钉住；同时记下每个领域的方向角，供日记对齐
+    const angleByDomain = new Map<string, number>();
+    domains.forEach((node, i) => {
+      const angle = domains.length === 1 ? 0 : (2 * Math.PI * i) / domains.length;
+      node.x = Math.cos(angle) * domainR;
+      node.y = Math.sin(angle) * domainR;
+      node.fx = node.x;
+      node.fy = node.y;
+      angleByDomain.set(node.domain || node.label, angle);
     });
-    isolated.forEach((node, i) => {
-      const angle = (2 * Math.PI * i) / (isolated.length || 1);
-      node.x = Math.cos(angle) * innerR;
-      node.y = Math.sin(angle) * innerR;
+
+    // 经验/知识围绕自己的领域中心摆成小簇（簇半径随成员数扩大）
+    const childrenByDomain = new Map<string, SimNode[]>();
+    midNodes.forEach((node) => {
+      const key = node.domain || "未分类";
+      const list = childrenByDomain.get(key);
+      if (list) list.push(node);
+      else childrenByDomain.set(key, [node]);
     });
+    const orphanChildren: SimNode[] = [];
+    childrenByDomain.forEach((children, key) => {
+      const anchor = domains.find((d) => (d.domain || d.label) === key);
+      if (!anchor || anchor.x == null || anchor.y == null) {
+        orphanChildren.push(...children);
+        return;
+      }
+      const clusterR = Math.min(170, 46 + children.length * 24);
+      children.forEach((node, i) => {
+        const angle = (2 * Math.PI * i) / children.length;
+        node.x = (anchor.x ?? 0) + Math.cos(angle) * clusterR;
+        node.y = (anchor.y ?? 0) + Math.sin(angle) * clusterR;
+      });
+    });
+
+    // 日记放最外圈：有提炼边的日记对齐所属领域方向，其余均匀铺满外圈
+    const diaryAngles = new Map<string, number[]>();
+    this.simEdges.forEach((edge) => {
+      if (edge.rel !== "提炼") return;
+      const s = typeof edge.source === "string" ? this.nodeMap.get(edge.source) : (edge.source as SimNode);
+      const t = typeof edge.target === "string" ? this.nodeMap.get(edge.target) : (edge.target as SimNode);
+      if (!s || !t) return;
+      const diary = s.type === "diary" ? s : t.type === "diary" ? t : null;
+      const exp = s.type === "experience" ? s : t.type === "experience" ? t : null;
+      const angle = exp ? angleByDomain.get(exp.domain) : undefined;
+      if (diary && angle != null) {
+        const list = diaryAngles.get(diary.id);
+        if (list) list.push(angle);
+        else diaryAngles.set(diary.id, [angle]);
+      }
+    });
+    const alignedByAngle = new Map<number, SimNode[]>();
+    const freeDiaries: SimNode[] = [];
+    diaryNodes.forEach((node) => {
+      const angles = diaryAngles.get(node.id);
+      if (angles?.length) {
+        const avg = angles.reduce((sum, a) => sum + a, 0) / angles.length;
+        const list = alignedByAngle.get(avg);
+        if (list) list.push(node);
+        else alignedByAngle.set(avg, [node]);
+      } else {
+        freeDiaries.push(node);
+      }
+    });
+    alignedByAngle.forEach((group, base) => {
+      group.forEach((node, i) => {
+        const angle = base + (i - (group.length - 1) / 2) * 0.18;
+        node.x = Math.cos(angle) * outerR;
+        node.y = Math.sin(angle) * outerR;
+      });
+    });
+    placeRing(freeDiaries, outerR);
+    placeRing([...orphanChildren, ...rest], domainR + 200);
 
     // 用极弱的力做微调，不让节点飞远。参数读 this.forces（面板可调），
     // 不再硬编码——否则 setData 后用户的力度设置会被静默重置。
@@ -277,8 +355,8 @@ export class GraphEngine {
     this.sim = forceSimulation<SimNode, SimEdge>(this.simNodes)
       .force("link", forceLink<SimNode, SimEdge>(this.simEdges)
         .id((d) => d.id)
-        .distance(f.linkLength)
-        .strength(f.attraction / 200))
+        .distance((d) => this.linkDistance(d as SimEdge))
+        .strength((d) => this.linkStrength(d as SimEdge)))
       .force("charge", forceManyBody<SimNode>()
         .strength(this.chargeStrength(f.repulsion))
         .distanceMax(this.chargeDistance(f.repulsion)))
@@ -300,6 +378,36 @@ export class GraphEngine {
       n._homeX = n.x ?? 0;
       n._homeY = n.y ?? 0;
     });
+  }
+
+  /**
+   * 分层连线长度——「领域中心辐射」布局的核心：
+   * 归属边最短，经验/知识紧贴领域中心；提炼边最长，日记被推到最外圈；
+   * 沉淀/相关/关联日记居中。基准长度来自力度面板的「连线长度」，面板调参整体缩放。
+   */
+  private linkDistance(edge: SimEdge): number {
+    const base = this.forces.linkLength;
+    switch (edge.rel) {
+      case "归属": return base * 0.55;
+      case "提炼": return base * 1.6;
+      case "关联日记": return base * 1.2;
+      case "沉淀":
+      case "相关": return base * 0.8;
+      default: return base;
+    }
+  }
+
+  /**
+   * 分层连线拉力：归属边收得更紧让领域簇成团；
+   * 提炼边拉力减半，日记不会被拽进中心区，稳定停在外圈。
+   */
+  private linkStrength(edge: SimEdge): number {
+    const base = this.forces.attraction / 200;
+    switch (edge.rel) {
+      case "归属": return Math.min(0.9, base * 1.5);
+      case "提炼": return base * 0.5;
+      default: return base;
+    }
   }
 
   private restoreTimer?: number;
@@ -331,6 +439,13 @@ export class GraphEngine {
       this.sim?.alphaTarget(0);
       this.sim?.alpha(0);
       this.sim?.stop();
+      // 领域节点重新钉回初始位置，保持「领域居中」的辐射结构不被后续扰动冲散
+      this.simNodes.forEach((nd) => {
+        if (nd.type === "domain") {
+          nd.fx = nd._homeX ?? null;
+          nd.fy = nd._homeY ?? null;
+        }
+      });
       this.restoreTimer = undefined;
     }, 1400);
   }
@@ -427,6 +542,12 @@ export class GraphEngine {
 
     ctx.lineCap = "round";
 
+    // Obsidian 同款：连线粗细按屏幕恒定（不随缩放变细消失）。
+    // 画布变换会把世界坐标的线宽一起缩放，缩小视图时 0.5px 的线只剩零点几个屏幕像素、
+    // 看起来就像渐隐了——这里按 1/zoom 反向补偿，只补偿缩小方向，放大时的既有观感不变。
+    const z = this.cam.zoom;
+    const widthComp = z < 1 ? Math.min(1 / z, 4) : 1;
+
     for (const e of this.simEdges) {
       const sn = e.source as SimNode;
       const tn = e.target as SimNode;
@@ -469,7 +590,7 @@ export class GraphEngine {
       ctx.moveTo(sx + ux * rA, sy + uy * rA);
       ctx.lineTo(tx - ux * rB, ty - uy * rB);
       ctx.strokeStyle = `rgba(${r},${g_},${b},${alpha})`;
-      ctx.lineWidth = lineW;
+      ctx.lineWidth = lineW * widthComp;
       ctx.stroke();
     }
 
@@ -555,6 +676,11 @@ export class GraphEngine {
     const baseOp = this.display.textOpacity;
     const invZ = 1 / z;
 
+    // Obsidian 同款：缩小视图时标题渐隐。渐隐只由缩放级别决定，与 hover/拖拽/搜索
+    // 状态彻底解耦——之前把「有交互」当成「全局不渐隐」，导致拖动画布时全体标题
+    // 突然变亮、松手后又突然变暗。豁免只作用于单个被强调的标题（见 emphasized）。
+    const zoomFade = z >= 1 ? 1 : z <= 0.7 ? 0 : (z - 0.7) / 0.3;
+
     for (const n of this.simNodes) {
       const t = this.pixiLabels.get(n.id);
       if (!t || n.x == null) continue;
@@ -565,11 +691,13 @@ export class GraphEngine {
       let fw: "400" | "500" | "600" | "700" = "500";
       let fs = 11;
       let col = "#d2d2d6";
+      // 焦点标题（悬停/选中/拖拽中的节点、搜索命中）不参与缩放渐隐
+      let emphasized = false;
 
       // 拖拽中：拖拽节点标签高亮
       if (this.grabbing && this.grabNode) {
         if (n.id === this.grabNode.id) {
-          vis = true; op = 1; fw = "700"; fs = 12; col = "#ededee";
+          vis = true; op = 1; fw = "700"; fs = 12; col = "#ededee"; emphasized = true;
         } else {
           const nb = this.adj.get(this.grabNode.id);
           if (nb?.has(n.id)) { vis = true; op = 0.85; fw = "500"; col = "#c0c0c3"; }
@@ -581,6 +709,7 @@ export class GraphEngine {
         fw = "600";
         fs = 11.5;
         col = "#ededee";
+        emphasized = true;
       } else if (this.hoveredId || this.selectedId) {
         const cid = this.hoveredId ?? this.selectedId!;
         const nb = this.adj.get(cid);
@@ -595,9 +724,16 @@ export class GraphEngine {
         }
       }
 
+      // 领域是布局的结构中心，标签默认就升一级（hover/拖拽等强调态走上面分支的样式）
+      if (n.type === "domain" && !this.grabbing && !this.hoveredId && !this.selectedId) {
+        fs = 12.5;
+        fw = "600";
+        col = "#ececee";
+      }
+
       if (!this.grabbing && this.searchNeedle) {
         const hit = n.label.toLowerCase().includes(this.searchNeedle);
-        if (hit) { vis = true; op = 1; fw = "600"; col = "#ededee"; }
+        if (hit) { vis = true; op = 1; fw = "600"; col = "#ededee"; emphasized = true; }
       }
 
       t.text = n.label;
@@ -607,7 +743,7 @@ export class GraphEngine {
       t.style.fontSize = fs;
       t.style.fill = col;
       t.style.fontWeight = fw;
-      t.alpha = vis ? op : 0;
+      t.alpha = vis ? op * (emphasized ? 1 : zoomFade) : 0;
     }
   }
 
@@ -926,7 +1062,11 @@ export class GraphEngine {
     this.forces = f;
     if (!this.sim) return;
     const link = this.sim.force("link") as any;
-    if (link) { link.distance(f.linkLength).strength(f.attraction / 200); }
+    if (link) {
+      link
+        .distance((d: any) => this.linkDistance(d as SimEdge))
+        .strength((d: any) => this.linkStrength(d as SimEdge));
+    }
     const charge = this.sim.force("charge") as any;
     if (charge) {
       charge.strength(this.chargeStrength(f.repulsion));

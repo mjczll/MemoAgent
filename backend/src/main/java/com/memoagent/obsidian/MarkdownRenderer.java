@@ -35,6 +35,12 @@ public final class MarkdownRenderer {
     public static String diary(Diary diary, List<String> tags,
                                List<String> experienceLinks, List<String> knowledgeLinks,
                                List<String> relatedDiaryLinks) {
+        List<String> allTags = new ArrayList<>();
+        // 类型/领域机器标签：Obsidian 标签面板可按层级浏览、搜索可按 tag 筛，是类型与领域在 Vault 里唯一的可见入口
+        allTags.add("类型/日记");
+        if (tags != null) {
+            allTags.addAll(tags);
+        }
         List<String> lines = new ArrayList<>();
         lines.add("---");
         lines.add("type: diary");
@@ -43,7 +49,7 @@ public final class MarkdownRenderer {
         lines.add("memoagent-id: " + diary.getId());
         lines.add("created: " + quote(format(diary.getCreatedAt())));
         lines.add("updated: " + quote(format(diary.getUpdatedAt())));
-        lines.addAll(tagLines(tags));
+        lines.addAll(tagLines(allTags));
         lines.add("---");
         lines.add("");
         lines.add("# " + oneLine(diary.getTitle()));
@@ -62,6 +68,14 @@ public final class MarkdownRenderer {
     /** 经验：问题 / 原因 / 方案 / 经验四段，外链来源日记与相关知识。 */
     public static String experience(Experience experience, List<String> tags,
                                     String diaryLink, List<String> knowledgeLinks) {
+        List<String> allTags = new ArrayList<>();
+        allTags.add("类型/经验");
+        if (StringUtils.hasText(experience.getDomain())) {
+            allTags.add("领域/" + experience.getDomain().trim());
+        }
+        if (tags != null) {
+            allTags.addAll(tags);
+        }
         List<String> lines = new ArrayList<>();
         lines.add("---");
         lines.add("type: experience");
@@ -69,7 +83,7 @@ public final class MarkdownRenderer {
         lines.add("memoagent-id: " + experience.getId());
         lines.add("created: " + quote(format(experience.getCreatedAt())));
         lines.add("updated: " + quote(format(experience.getUpdatedAt())));
-        lines.addAll(tagLines(tags));
+        lines.addAll(tagLines(allTags));
         lines.add("---");
         lines.add("");
         lines.add("# " + oneLine(experience.getTitle()));
@@ -87,6 +101,14 @@ public final class MarkdownRenderer {
 
     /** 知识：摘要 + 正文 + 相关知识双链。 */
     public static String knowledge(Knowledge knowledge, List<String> tags, List<String> relatedLinks) {
+        List<String> allTags = new ArrayList<>();
+        allTags.add("类型/知识");
+        if (StringUtils.hasText(knowledge.getDomain())) {
+            allTags.add("领域/" + knowledge.getDomain().trim());
+        }
+        if (tags != null) {
+            allTags.addAll(tags);
+        }
         List<String> lines = new ArrayList<>();
         lines.add("---");
         lines.add("type: knowledge");
@@ -96,7 +118,7 @@ public final class MarkdownRenderer {
         lines.add("memoagent-id: " + knowledge.getId());
         lines.add("created: " + quote(format(knowledge.getCreatedAt())));
         lines.add("updated: " + quote(format(knowledge.getUpdatedAt())));
-        lines.addAll(tagLines(tags));
+        lines.addAll(tagLines(allTags));
         lines.add("---");
         lines.add("");
         lines.add("# " + oneLine(knowledge.getTitle()));
@@ -162,6 +184,162 @@ public final class MarkdownRenderer {
         lines.add("- `Knowledge/` 知识：摘要 + 正文 + 相关知识双链");
         lines.add("");
         lines.add("每篇笔记的 frontmatter 带 `memoagent-id`，可用于对回源记录。");
+        lines.add("");
+        lines.add("## 类型配色与标签");
+        lines.add("");
+        lines.add("配置文件 `MemoAgent-colors.css` 已自动放入 `.obsidian/snippets/` 并启用：");
+        lines.add("文件树里 `Diary/` `Experience/` `Knowledge/` `领域/` 按类型着色（与 MemoAgent 图谱同款）；");
+        lines.add("每篇笔记的 frontmatter 带 `类型/日记`、`类型/经验`、`类型/知识` 与 `领域/<领域>` 标签，");
+        lines.add("可在 Obsidian 右侧标签面板按层级浏览，或用 `tag:#领域/后端` 这类搜索快速筛选。");
+        lines.add("关系图谱（Graph View）的节点配色写入 `.obsidian/graph.json` 的颜色分组：");
+        lines.add("领域枢纽（`领域/` 目录）居中，节点按类型着色（与 MemoAgent 图谱完全一致），日记在最外圈；");
+        lines.add("重新导入时只替换 MemoAgent 生成的分组，不影响你在图谱里手动配置的其它分组。");
+        lines.add("");
+        lines.add("frontmatter 的 `domain` 属性可直接搜索（如 `[\"domain:后端\"]`）与排序。");
+        return String.join("\n", lines);
+    }
+
+    /**
+     * Obsidian CSS 配色片段（写入 .obsidian/snippets/MemoAgent-colors.css，由导入链路自动启用）。
+     *
+     * Obsidian 原生不给笔记着色， snippet 是官方支持的做法：按路径给文件树的三个目录与其中的文件着色，
+     * 按标签给类型 / 领域标签胶囊着色。颜色严格对齐 MemoAgent 前端图谱（GraphView colorMap）：
+     * 日记 #7d9bbf、经验 #a89bbf、知识 #83b3a4、领域 #cfcfcf。
+     */
+    public static String colorsCss() {
+        return """
+                /* MemoAgent 自动配色（重新导入时会覆盖；不想用了在 设置 → 外观 → CSS 片段 里关闭） */
+                .theme-light,
+                .theme-dark {
+                  --memo-diary: #7d9bbf;
+                  --memo-experience: #a89bbf;
+                  --memo-knowledge: #83b3a4;
+                  --memo-domain: #cfcfcf;
+                }
+
+                /* ---------- 文件树：三个资产目录 ---------- */
+                .nav-folder-title[data-path="MemoAgent/Diary"] .nav-folder-title-content,
+                .nav-file-title[data-path^="MemoAgent/Diary/"] .nav-file-title-content {
+                  color: var(--memo-diary);
+                }
+
+                .nav-folder-title[data-path="MemoAgent/Experience"] .nav-folder-title-content,
+                .nav-file-title[data-path^="MemoAgent/Experience/"] .nav-file-title-content {
+                  color: var(--memo-experience);
+                }
+
+                .nav-folder-title[data-path="MemoAgent/Knowledge"] .nav-folder-title-content,
+                .nav-file-title[data-path^="MemoAgent/Knowledge/"] .nav-file-title-content {
+                  color: var(--memo-knowledge);
+                }
+
+                /* 领域枢纽目录：与前端领域节点同款浅灰 */
+                .nav-folder-title[data-path="MemoAgent/领域"] .nav-folder-title-content,
+                .nav-file-title[data-path^="MemoAgent/领域/"] .nav-file-title-content {
+                  color: var(--memo-domain);
+                }
+
+                .nav-folder-title[data-path="MemoAgent/Diary"] .nav-folder-title-content,
+                .nav-folder-title[data-path="MemoAgent/Experience"] .nav-folder-title-content,
+                .nav-folder-title[data-path="MemoAgent/Knowledge"] .nav-folder-title-content,
+                .nav-folder-title[data-path="MemoAgent/领域"] .nav-folder-title-content {
+                  font-weight: 600;
+                }
+
+                /* ---------- 类型标签胶囊 ---------- */
+                .tag[href="#类型/日记"] {
+                  color: var(--memo-diary);
+                  background: rgba(125, 155, 191, 0.14);
+                  border-radius: 4px;
+                  padding: 1px 6px;
+                }
+
+                .tag[href="#类型/经验"] {
+                  color: var(--memo-experience);
+                  background: rgba(168, 155, 191, 0.14);
+                  border-radius: 4px;
+                  padding: 1px 6px;
+                }
+
+                .tag[href="#类型/知识"] {
+                  color: var(--memo-knowledge);
+                  background: rgba(131, 179, 164, 0.14);
+                  border-radius: 4px;
+                  padding: 1px 6px;
+                }
+
+                /* 领域标签：具体领域值不可枚举，统一做浅底强调 */
+                .tag[href^="#领域/"] {
+                  background: var(--background-modifier-hover);
+                  border-radius: 4px;
+                  padding: 1px 6px;
+                }
+
+                /* 领域枢纽笔记的类型胶囊（枢纽即图谱里的领域中心点） */
+                .tag[href="#类型/领域"] {
+                  color: var(--memo-domain);
+                  background: rgba(207, 207, 207, 0.14);
+                  border-radius: 4px;
+                  padding: 1px 6px;
+                }
+                """;
+    }
+
+    /** 图谱分组的托管查询前缀：合并 graph.json 时只替换命中这些前缀的分组，用户自己配的不动 */
+    public static final String[] MANAGED_QUERY_PREFIXES = {"tag:#类型/", "tag:#领域/", "path:\"MemoAgent/"};
+
+    /** 类型分组的 rgb 整数值（Obsidian colorGroups 的 rgb 是 (R<<16)|(G<<8)|B），与前端图谱 colorMap 同一套色 */
+    private static final int DIARY_RGB = 0x7d9bbf;
+    private static final int EXPERIENCE_RGB = 0xa89bbf;
+    private static final int KNOWLEDGE_RGB = 0x83b3a4;
+    /** 领域中心节点：前端图谱的领域色 #cfcfcf */
+    private static final int DOMAIN_RGB = 0xcfcfcf;
+
+    /**
+     * 图谱视图的配色分组（写入 .obsidian/graph.json 的 colorGroups 数组，由导入链路合并而非覆盖）。
+     *
+     * Obsidian 图谱是 canvas 渲染，CSS 片段管不到节点颜色，官方机制只有图谱设置里的「颜色分组」。
+     * 严格对齐前端图谱：只按类型着色（日记 / 经验 / 知识 / 领域），不做按领域的调色板分组。
+     * 产出一个 JSON 数组文本，由后端直写通道与插件各自合并进本地 graph.json。
+     */
+    public static String graphColorGroups() {
+        StringBuilder json = new StringBuilder("[");
+        appendGroup(json, "path:\"MemoAgent/领域\"", DOMAIN_RGB);
+        appendGroup(json, "path:\"MemoAgent/Diary\"", DIARY_RGB);
+        appendGroup(json, "path:\"MemoAgent/Experience\"", EXPERIENCE_RGB);
+        appendGroup(json, "path:\"MemoAgent/Knowledge\"", KNOWLEDGE_RGB);
+        json.append("]");
+        return json.toString();
+    }
+
+    /** 追加一个 {query, color:{a,rgb}} 分组。query 里的中文与引号按 JSON 规则转义。 */
+    private static void appendGroup(StringBuilder json, String query, int rgb) {
+        if (json.charAt(json.length() - 1) != '[') {
+            json.append(",");
+        }
+        json.append("{\"query\":").append(quote(query))
+                .append(",\"color\":{\"a\":1,\"rgb\":").append(rgb).append("}}");
+    }
+
+    /**
+     * 领域枢纽笔记（MemoAgent/领域/<领域名>.md）：Obsidian 图谱「领域中心」的实体化。
+     * 用真实双链把该领域的经验/知识汇聚到一篇笔记上——图谱是按链接连边的，
+     * 枢纽的连线数最多，力导向布局天然把它吸到中心；日记只连经验，自然留在最外圈。
+     */
+    public static String domainHub(String domain, List<String> experienceLinks, List<String> knowledgeLinks) {
+        List<String> lines = new ArrayList<>();
+        lines.add("---");
+        lines.add("type: domain");
+        lines.add("domain: " + quote(domain));
+        lines.addAll(tagLines(List.of("类型/领域")));
+        lines.add("---");
+        lines.add("");
+        lines.add("# " + oneLine(domain));
+        lines.add("");
+        lines.add("该领域的沉淀中心。以下链接把经验与知识汇聚到本篇，");
+        lines.add("关系图谱中本篇是领域的中心点，日记经经验卡间接挂在最外圈。");
+        appendLinks(lines, "经验", experienceLinks);
+        appendLinks(lines, "知识", knowledgeLinks);
         return String.join("\n", lines);
     }
 

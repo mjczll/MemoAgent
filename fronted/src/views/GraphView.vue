@@ -65,7 +65,7 @@
           <template v-if="activeTab === 'groups'">
             <div class="ps">
               <label class="ps-check toggle-row"><input v-model="colorGroups" type="checkbox" /><span>启用 Color Groups</span></label>
-              <p class="ps-hint">按节点类型低饱和着色</p>
+              <p class="ps-hint">按节点类型低饱和着色，默认开启</p>
             </div>
             <div class="ps">
               <label class="ps-label">图例</label>
@@ -304,7 +304,7 @@ const typeFilter = ref<(typeof typeValues)[number]>(
     : "all",
 );
 const orphansOnly = ref(savedSettings?.orphansOnly === true);
-const colorGroups = ref(savedSettings?.colorGroups === true);
+const colorGroups = ref(savedSettings?.colorGroups !== false);
 const domain = ref<string | null>(typeof savedSettings?.domain === "string" ? savedSettings.domain : null);
 const edgeFilter = ref<string[]>(Array.isArray(savedSettings?.edgeFilter) ? savedSettings.edgeFilter.filter((item) => typeof item === "string") : []);
 
@@ -406,7 +406,8 @@ function toInput(n: any, deg: number, colorGroupsOn: boolean): GraphNodeInput {
   return {
     id: n.id, label: n.label, type: n.type, domain: n.domain,
     degree: deg,
-    size: 5 + Math.sqrt(deg) * 5,
+    // 领域是布局的结构中心，基础尺寸抬高一档让它在图里一眼可辨
+    size: n.type === "domain" ? 11 + Math.sqrt(deg) * 5 : 5 + Math.sqrt(deg) * 5,
     color: colorGroupsOn ? (colorMap[n.type] ?? "#8a8a8d") : "#8a8a8d",
     refId: n.refId,
     updatedAt: n.updatedAt,
@@ -600,7 +601,7 @@ function resetSettings() {
   searchQuery.value = "";
   typeFilter.value = "all";
   orphansOnly.value = false;
-  colorGroups.value = false;
+  colorGroups.value = true;
   domain.value = null;
   edgeFilter.value = [];
   Object.assign(forces, DEFAULT_FORCES);

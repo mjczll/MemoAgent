@@ -13,11 +13,22 @@ public final class ObsidianPaths {
     /** 所有笔记都写在这个子目录下，不碰 Vault 根目录的其它文件 */
     public static final String ROOT = "MemoAgent";
 
+    /**
+     * 唯一允许写在 MemoAgent/ 之外的两个文件，都是 Vault 级配置而非资产笔记：
+     * - 配色 CSS 片段：必须放进 .obsidian/snippets/ 才能被 Obsidian 加载；
+     * - 图谱配色：合并进 .obsidian/graph.json 的 colorGroups（CSS 管不到 canvas 渲染的图谱）。
+     */
+    public static final String SNIPPET_PATH = ".obsidian/snippets/MemoAgent-colors.css";
+    public static final String GRAPH_PATH = ".obsidian/graph.json";
+
     private ObsidianPaths() {
     }
 
-    /** 必须是 MemoAgent/ 开头、用正斜杠、不含 .. 与反斜杠，且以 .md 结尾 */
+    /** MemoAgent/ 下的资产笔记，或白名单里的两个配置文件；用正斜杠、不含 .. 与反斜杠 */
     public static boolean isSafe(String path) {
+        if (SNIPPET_PATH.equals(path) || GRAPH_PATH.equals(path)) {
+            return true;
+        }
         if (path == null || path.isBlank()) {
             return false;
         }

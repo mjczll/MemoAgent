@@ -48,6 +48,11 @@
 
 - **桌面端专用**（`isDesktopOnly: true`）：要用 Node 的 `crypto` 算指纹，且移动端插件写盘能力受限。
 - **只写 `MemoAgent/`**：路径必须以 `MemoAgent/` 开头、不含 `..`，否则整篇拒绝。
+  唯一例外是两个白名单配置文件（后端渲染产物）：
+  类型配色片段 `.obsidian/snippets/MemoAgent-colors.css`（任务完成后自动启用；
+  文件树按类型着色（日记 / 经验 / 知识 / 领域，与 MemoAgent 前端图谱同一套色），不想用可在 设置 → 外观 → CSS 片段 关闭），
+  以及 `.obsidian/graph.json`——图谱节点配色合并进它的 colorGroups（**只替换 MemoAgent 生成的分组**，
+  你手动配置的图谱分组原样保留；运行中更新后需重载 Obsidian 生效，否则关闭时会被内存里的旧配置写回）。
 - **串行写入**：200 篇一批大约十几秒，期间 Obsidian 可能略卡——这是为了避免并发写把索引打乱。
 - **幂等**：同步到一半关掉 Obsidian，下次启动会继续领同一个任务，已写好的文件按内容判等跳过。
 - **单向**：在 Obsidian 里新建的笔记不会被 MemoAgent 读到，再次导入也不会删掉它们。
