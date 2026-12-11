@@ -176,6 +176,9 @@ export class GraphEngine {
     // 确保 PixiJS canvas 在最上层，节点盖住连线
     (this.app.canvas as HTMLCanvasElement).style.position = "relative";
     (this.app.canvas as HTMLCanvasElement).style.zIndex = "2";
+    // 关掉浏览器自带的触摸手势（页面捏合缩放、双击放大）——它们发生在画布
+    // 合成层之外，与画布内自己的捏合缩放叠加会造成频闪/错位
+    (this.app.canvas as HTMLCanvasElement).style.touchAction = "none";
 
     this.world = new Container();
     this.nodeC = new Container();
@@ -946,7 +949,12 @@ export class GraphEngine {
   private bindEvents(el: HTMLElement): void {
     const c = this.app.canvas as HTMLCanvasElement;
     let panMoved = false;
+    // 触摸输入由下面的 touch 事件专门处理：移动端浏览器对触摸会同时派发
+    // pointer 和 touch 两套事件，双路同时写相机（一路平移、一路捏合缩放）
+    // 每帧互相打架，表现为捏合缩放时画面频闪、单指拖动速度翻倍。
+    // 只排除 touch，鼠标/触控笔仍走 pointer 路径。
     c.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       if (this.grabbing) return;
       this.panning = true;
       panMoved = false;
@@ -955,6 +963,7 @@ export class GraphEngine {
     });
 
     window.addEventListener("pointermove", (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       this.lastMouse = { x: e.clientX, y: e.clientY };
       if (this.panning) {
         panMoved = true;
@@ -968,7 +977,8 @@ export class GraphEngine {
       }
     });
 
-    window.addEventListener("pointerup", () => {
+    window.addEventListener("pointerup", (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       if (this.panning && !panMoved) {
         // 点击空白处，取消高亮
         this.hoveredId = null;
@@ -1020,12 +1030,28 @@ export class GraphEngine {
         this.camAnimating = false;
       } else if (e.touches.length === 2) {
         const d = this.pinches(e.touches);
-        if (this.lastPinchDist) this.zoomBy(d / this.lastPinchDist);
+        if (this.lastPinchDist) {
+          // 以两指中点为缩放锚点，缩放跟随手指位置而不是画面中心
+          const rect = c.getBoundingClientRect();
+          const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+          const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+          this.zoomBy(d / this.lastPinchDist, mx, my);
+        }
         this.lastPinchDist = d;
       }
     }, { passive: false });
 
-    c.addEventListener("touchend", () => { this.panning = false; this.lastPinchDist = 0; });
+    c.addEventListener("touchend", (e: TouchEvent) => {
+      // 两指捏合中抬起一指：剩余手指无缝转单指平移，而不是卡住不动
+      if (e.touches.length === 1) {
+        this.panning = true;
+        this.panLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        this.lastPinchDist = 0;
+      } else {
+        this.panning = false;
+        this.lastPinchDist = 0;
+      }
+    });
 
     // Resize：容器尺寸变化与浏览器缩放（Ctrl+滚轮 / 系统缩放，devicePixelRatio 变化）都跟随自适应
     const ro = new ResizeObserver(() => {
