@@ -44,6 +44,8 @@ interface ConversationState {
   hasMore: boolean;
   /** 是否正在向上翻页取更早的消息 */
   loadingOlder: boolean;
+  /** 打开会话的累加序号：连续切换时只让最后一次 open 的结果生效 */
+  openSeq: number;
 }
 
 export const useConversationStore = defineStore("conversation", {
@@ -55,6 +57,7 @@ export const useConversationStore = defineStore("conversation", {
     turnIds: {},
     hasMore: false,
     loadingOlder: false,
+    openSeq: 0,
   }),
 
   actions: {
@@ -64,10 +67,16 @@ export const useConversationStore = defineStore("conversation", {
 
     /** 首屏只要元信息 + 最新一页消息，超长会话不再一次扛全部历史 */
     async open(id: number | string) {
+      // 并发打开守卫：快速连续点击多个对话时，多个 open 同时在飞，
+      // 若不做序号校验，「最后完成」而不是「最后点击」的响应会覆盖 current，
+      // 界面标题/内容与路由指向的对话对不上（货不对板）；
+      // 断流恢复 recoverFromStreamFailure 的迟到重拉走同一个入口，同样被拦住。
+      const seq = ++this.openSeq;
       const [detail, page] = await Promise.all([
         getConversation(id, false),
         fetchConversationMessages(id, undefined, PAGE_SIZE),
       ]);
+      if (seq !== this.openSeq) return;
       // records 是倒序（最新在前），展示要按时间正序
       this.current = { ...detail, messages: [...page.records].reverse() };
       this.hasMore = page.hasMore;
@@ -126,6 +135,9 @@ export const useConversationStore = defineStore("conversation", {
     },
 
     async openFromHome(text: string): Promise<number> {
+      // 首页开新对话不走 open()：先让所有在途的 open 响应作废，
+      // 防止它们在 createConversation 期间或之后迟到覆盖刚建的会话
+      this.openSeq++;
       const content = text.trim();
       const created = await createConversation();
       // 标题由后端在首轮结束后异步生成，这里先显示占位，不要拿首句顶上

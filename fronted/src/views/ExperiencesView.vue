@@ -97,25 +97,21 @@
         </router-link>
       </div>
 
-      <!-- 空态：轻量 layers 图标，与页面同一设计语言 -->
-      <div v-if="!list.length" class="xp-state">
-        <svg class="xp-state-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m8 1.8 6.2 3.4L8 8.6 1.8 5.2 8 1.8Z" />
-          <path d="m1.8 8.4 6.2 3.4 6.2-3.4" />
-          <path d="m1.8 11.4 6.2 3.4 6.2-3.4" />
-        </svg>
-        <b class="xp-state-title">还没有匹配的经验卡</b>
-        <p class="xp-state-hint">尝试调整搜索条件，或通过对话沉淀。</p>
-        <button type="button" class="btn primary sm" @click="router.push('/')">去对话 →</button>
-      </div>
+      <!-- 空态：层叠卡片线稿，与页面同一设计语言 -->
+      <EmptyHero
+        v-if="!list.length"
+        variant="experience"
+        title="还没有匹配的经验卡"
+        hint="尝试调整搜索条件，或通过对话沉淀。"
+      />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useRouter } from "vue-router";
 import SvgIcon from "@/components/base/SvgIcon.vue";
+import EmptyHero from "@/components/base/EmptyHero.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
 import FilterSearch from "@/components/base/FilterSearch.vue";
 import FilterSelect from "@/components/base/FilterSelect.vue";
@@ -123,7 +119,6 @@ import TagChips from "@/components/base/TagChips.vue";
 import { useFilterSync } from "@/lib/filterSync";
 import { useLibraryStore } from "@/stores/library";
 
-const router = useRouter();
 const library = useLibraryStore();
 
 /** 领域会随记录无限增长，所以用下拉而不是胶囊（筛选语言规范） */

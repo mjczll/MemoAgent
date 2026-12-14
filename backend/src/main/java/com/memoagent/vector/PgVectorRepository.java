@@ -163,8 +163,7 @@ public class PgVectorRepository implements AutoCloseable {
     private float[] embed(String text) {
         if (embeddingModel == null) {
             throw new IllegalStateException("没有可用的 EmbeddingModel，向量写入与检索无法进行。"
-                    + "请确认 memoagent.embedding.provider 对应的模型可用"
-                    + "（当前默认 local / bge-m3，需先 ollama pull bge-m3）");
+                    + "请在「设置 → 高级 → AI 模型」页接入向量模型");
         }
         float[] vector = embeddingModel.embed(text);
         if (vector == null || vector.length == 0) {

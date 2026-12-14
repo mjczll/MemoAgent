@@ -46,6 +46,8 @@ export interface ConversationMessage {
 
 export interface ConversationDraft {
   incident: boolean;
+  /** 复盘回顾草稿：AI 写的报告，只落日记不产经验卡 */
+  review?: boolean;
   title: string;
   date: string;
   domain?: string;

@@ -135,6 +135,231 @@
       <section class="pane pane-quiet">
         <h2 class="pane-title">高级</h2>
 
+        <!-- AI 模型：可折叠，接入后收起来保持页面安静 -->
+        <details class="ai-fold">
+          <summary>
+            <div class="item-main">
+              <div class="item-label">AI 模型</div>
+              <div class="item-hint">{{ aiFoldHint }}</div>
+            </div>
+            <span class="fold-arrow">▸</span>
+          </summary>
+
+          <div class="fold-body">
+            <!-- 对话模型 -->
+            <div class="ai-block">
+              <div class="ai-channel">
+                <span class="dot" :class="chatStatus.tone" />
+                <span class="ai-channel-title">对话模型</span>
+              </div>
+              <p v-if="chatStatus.hint" class="ai-channel-hint">{{ chatStatus.hint }}</p>
+
+              <div class="ai-form">
+                <div class="field">
+                  <label>接口形式</label>
+                  <select v-model="chatForm.provider" class="input">
+                    <option value="openai">OpenAI 兼容</option>
+                    <option value="anthropic">Anthropic</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>接口地址</label>
+                  <input
+                    v-model="chatForm.baseUrl"
+                    class="input"
+                    :placeholder="chatForm.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://openrouter.ai/api'"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="field">
+                  <label>API Key</label>
+                  <input
+                    v-model="chatForm.apiKey"
+                    class="input"
+                    type="password"
+                    :placeholder="chatKeyPlaceholder"
+                    autocomplete="new-password"
+                  />
+                </div>
+                <div class="field field-wide">
+                  <label>模型名称</label>
+                  <div class="model-picker" ref="chatPickerRef">
+                    <div class="model-row">
+                      <input
+                        v-model="chatForm.model"
+                        class="input"
+                        :placeholder="chatForm.provider === 'anthropic' ? '如 claude-sonnet-4-5（需支持工具调用）' : '如 qwen/qwen3.5-…（需支持工具调用）'"
+                        autocomplete="off"
+                        spellcheck="false"
+                        @focus="chatModelOptions.length && (chatPickerOpen = true)"
+                      />
+                      <button class="btn model-fetch-btn" :disabled="modelsBusy === 'chat'" @click="fetchModels('chat')">
+                        {{ modelsBusy === "chat" ? "获取中…" : "获取列表" }}
+                      </button>
+                    </div>
+                    <!-- 自定义下拉：datalist 在 Chrome 只显示十几条且无法定制样式，装不下几百个模型 -->
+                    <div v-if="chatPickerOpen && chatModelOptions.length" class="model-panel">
+                      <div class="model-panel-head">
+                        {{ chatFiltered.length }} / {{ chatModelOptions.length }} 个模型，输入可过滤
+                      </div>
+                      <div class="model-list">
+                        <button
+                          v-for="id in chatFiltered"
+                          :key="id"
+                          type="button"
+                          class="model-option"
+                          :title="id"
+                          @mousedown.prevent="selectModel('chat', id)"
+                        >
+                          {{ id }}
+                        </button>
+                        <p v-if="!chatFiltered.length" class="model-empty">
+                          没有匹配「{{ chatForm.model }}」的模型
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 温度：高级选项，一般保持默认 -->
+              <details class="ai-advanced">
+                <summary>高级选项</summary>
+                <div class="ai-form" style="margin-top: 10px">
+                  <div class="field">
+                    <label>温度（可选，{{ chatForm.provider === "anthropic" ? "0 ~ 1" : "0 ~ 2" }}）</label>
+                    <input
+                      v-model="chatForm.temperature"
+                      class="input"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      :max="chatForm.provider === 'anthropic' ? 1 : 2"
+                      placeholder="留空用服务端默认"
+                    />
+                  </div>
+                </div>
+              </details>
+
+              <div class="ai-actions">
+                <button class="btn sm" :disabled="aiBusy" @click="testChannel('chat')">测试连接</button>
+                <button class="btn primary sm" :disabled="aiBusy" @click="saveChannel('chat')">
+                  保存
+                </button>
+              </div>
+
+              <p
+                v-if="chatTestMsg"
+                class="ai-result"
+                :class="{ bad: !chatTestMsg.ok }"
+              >
+                <span v-if="chatTestMsg.ok" class="dot on" />
+                <span class="ai-result-text">{{ chatTestMsg.text }}</span>
+              </p>
+            </div>
+
+            <div class="hr" />
+
+            <!-- 向量模型 -->
+            <div class="ai-block">
+              <div class="ai-channel">
+                <span class="dot" :class="embedStatus.tone" />
+                <span class="ai-channel-title">向量模型</span>
+              </div>
+              <p v-if="embedStatus.hint" class="ai-channel-hint">{{ embedStatus.hint }}</p>
+
+              <div class="ai-form">
+                <div class="field">
+                  <label>接口形式</label>
+                  <select v-model="embedForm.provider" class="input">
+                    <option value="openai">OpenAI 兼容</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>接口地址</label>
+                  <input
+                    v-model="embedForm.baseUrl"
+                    class="input"
+                    placeholder="http://localhost:11434 或百炼 compatible-mode"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="field">
+                  <label>API Key</label>
+                  <input
+                    v-model="embedForm.apiKey"
+                    class="input"
+                    type="password"
+                    :placeholder="embedKeyPlaceholder"
+                    autocomplete="new-password"
+                  />
+                </div>
+                <div class="field field-wide">
+                  <label>模型名称</label>
+                  <div class="model-picker" ref="embedPickerRef">
+                    <div class="model-row">
+                      <input
+                        v-model="embedForm.model"
+                        class="input"
+                        placeholder="如 bge-m3 / text-embedding-v3"
+                        autocomplete="off"
+                        spellcheck="false"
+                        @focus="embedModelOptions.length && (embedPickerOpen = true)"
+                      />
+                      <button class="btn model-fetch-btn" :disabled="modelsBusy === 'embedding'" @click="fetchModels('embedding')">
+                        {{ modelsBusy === "embedding" ? "获取中…" : "获取列表" }}
+                      </button>
+                    </div>
+                    <div v-if="embedPickerOpen && embedModelOptions.length" class="model-panel">
+                      <div class="model-panel-head">
+                        {{ embedFiltered.length }} / {{ embedModelOptions.length }} 个模型，输入可过滤
+                      </div>
+                      <div class="model-list">
+                        <button
+                          v-for="id in embedFiltered"
+                          :key="id"
+                          type="button"
+                          class="model-option"
+                          :title="id"
+                          @mousedown.prevent="selectModel('embedding', id)"
+                        >
+                          {{ id }}
+                        </button>
+                        <p v-if="!embedFiltered.length" class="model-empty">
+                          没有匹配「{{ embedForm.model }}」的模型
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+
+              <div class="ai-actions">
+                <button class="btn sm" :disabled="aiBusy" @click="testChannel('embedding')">
+                  测试连接
+                </button>
+                <button class="btn primary sm" :disabled="aiBusy" @click="saveChannel('embedding')">
+                  保存
+                </button>
+              </div>
+
+              <p
+                v-if="embedTestMsg"
+                class="ai-result"
+                :class="{ bad: !embedTestMsg.ok }"
+              >
+                <span v-if="embedTestMsg.ok" class="dot on" />
+                <span class="ai-result-text">{{ embedTestMsg.text }}</span>
+              </p>
+            </div>
+          </div>
+        </details>
+
+        <div class="hr" />
+
         <div class="item">
           <div class="item-main">
             <div class="item-label">重建语义索引</div>
@@ -236,6 +461,14 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import { fetchReindexStatus, reindexVector } from "@/api/vector";
 import { errorMessage } from "@/api/http";
+import {
+  getAiSettings,
+  saveAiSettings,
+  testAiSettings,
+  listAiModels,
+  type AiModelSettings,
+  type AiSettingsStatus,
+} from "@/api/settings";
 import { downloadObsidianZip, fetchObsidianPreview, type ObsidianPreview } from "@/api/obsidian";
 import { useLibraryStore } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
@@ -652,6 +885,7 @@ onBeforeUnmount(() => {
 onMounted(() => {
   loadObsidian();
   loadPluginStatus();
+  void loadAiSettings();
   // 上次离开页面时若有重建在跑，进页就把按钮锁回「重建中…」
   void refreshReindexStatus();
   // 重载 Obsidian 后插件才开始心跳，这里轻量探一次就能把「离线」翻成「在线」
@@ -732,6 +966,248 @@ async function reindex() {
   } catch (error) {
     ui.toast(errorMessage(error, "重建提交失败，请确认后端是否正常"), "error");
   }
+}
+
+/* ---- AI 模型接入：对话 / 向量两条通道 ---- */
+
+const aiStatus = ref<AiSettingsStatus | null>(null);
+const aiBusy = ref(false);
+const chatForm = ref({ provider: "openai", baseUrl: "", apiKey: "", model: "", temperature: "" });
+const embedForm = ref({ provider: "openai", baseUrl: "", apiKey: "", model: "" });
+const chatTestMsg = ref<{ text: string; ok: boolean } | null>(null);
+const embedTestMsg = ref<{ text: string; ok: boolean } | null>(null);
+
+/** 模型选择：拉取 /v1/models 后展示可滚动可过滤的自定义下拉（datalist 装不下几百个模型）。 */
+const modelsBusy = ref<"" | "chat" | "embedding">("");
+const chatModelOptions = ref<string[]>([]);
+const embedModelOptions = ref<string[]>([]);
+const chatPickerOpen = ref(false);
+const embedPickerOpen = ref(false);
+const chatPickerRef = ref<HTMLElement | null>(null);
+const embedPickerRef = ref<HTMLElement | null>(null);
+
+/** 输入框当前文本就是过滤词，列表随输入实时收窄。 */
+const chatFiltered = computed(() => filterModels(chatModelOptions.value, chatForm.value.model));
+const embedFiltered = computed(() => filterModels(embedModelOptions.value, embedForm.value.model));
+
+function filterModels(ids: string[], query: string): string[] {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return ids;
+  return ids.filter((id) => id.toLowerCase().includes(keyword));
+}
+
+function selectModel(target: "chat" | "embedding", id: string) {
+  if (target === "chat") {
+    chatForm.value.model = id;
+    chatPickerOpen.value = false;
+  } else {
+    embedForm.value.model = id;
+    embedPickerOpen.value = false;
+  }
+}
+
+/** 点面板外面收起下拉。 */
+function onDocMouseDown(event: MouseEvent) {
+  const target = event.target as Node;
+  if (chatPickerRef.value && !chatPickerRef.value.contains(target)) chatPickerOpen.value = false;
+  if (embedPickerRef.value && !embedPickerRef.value.contains(target)) embedPickerOpen.value = false;
+}
+
+onMounted(() => document.addEventListener("mousedown", onDocMouseDown));
+onBeforeUnmount(() => document.removeEventListener("mousedown", onDocMouseDown));
+
+const chatStatus = computed(() => aiChannelStatus("chat"));
+const embedStatus = computed(() => aiChannelStatus("embedding"));
+
+const aiFoldHint = computed(() => {
+  const chat = aiStatus.value?.chat.configured;
+  const embed = aiStatus.value?.embedding.configured;
+  if (chat && embed) {
+    return `对话 ${aiStatus.value?.chat.model}  向量 ${aiStatus.value?.embedding.model}`;
+  }
+  if (chat) return "对话已接入  向量未接入";
+  if (embed) return "向量已接入  对话未接入";
+  return "对话与向量模型都未接入";
+});
+
+function aiChannelStatus(target: "chat" | "embedding") {
+  const status = aiStatus.value?.[target];
+  if (!status?.configured) {
+    return {
+      tone: "off",
+      hint:
+        target === "chat"
+          ? "选接口形式，填地址、密钥和模型名；本机 Ollama 也走 OpenAI 兼容协议"
+          : "语义检索用的向量化模型，换模型需注意维度",
+    };
+  }
+  // 已接入时不显示连接详情，保持页面安静；接入状态由指示灯表达
+  return { tone: "on", hint: "" };
+}
+
+const chatKeyPlaceholder = computed(() =>
+  aiStatus.value?.chat.configured ? "已保存" : "sk-…（Ollama 填任意占位）",
+);
+
+const embedKeyPlaceholder = computed(() =>
+  aiStatus.value?.embedding.configured ? "已保存" : "sk-…（Ollama 填任意占位）",
+);
+
+/** 回填表单：密钥不回填明文（留空 = 保存时沿用旧值） */
+async function loadAiSettings() {
+  try {
+    const status = await getAiSettings();
+    aiStatus.value = status;
+    if (status.chat.configured) {
+      chatForm.value = {
+        provider: status.chat.provider || "openai",
+        baseUrl: status.chat.baseUrl || "",
+        apiKey: "",
+        model: status.chat.model || "",
+        temperature: status.chat.temperature != null ? String(status.chat.temperature) : "",
+      };
+    }
+    if (status.embedding.configured) {
+      embedForm.value = {
+        provider: status.embedding.provider || "openai",
+        baseUrl: status.embedding.baseUrl || "",
+        apiKey: "",
+        model: status.embedding.model || "",
+      };
+    }
+  } catch {
+    // 状态拿不到就按未接入显示，用户仍可以填表单
+  }
+}
+
+/** 组请求体。空密钥原样传——后端语义是「空串沿用已保存的旧值」。 */
+function buildForm(target: "chat" | "embedding"): AiModelSettings {
+  if (target === "chat") {
+    const temperature = chatForm.value.temperature.trim();
+    return {
+      provider: chatForm.value.provider === "anthropic" ? "anthropic" : "openai",
+      baseUrl: chatForm.value.baseUrl.trim(),
+      apiKey: chatForm.value.apiKey,
+      model: chatForm.value.model.trim(),
+      temperature: temperature === "" ? null : Number(temperature),
+    };
+  }
+  return {
+    provider: "openai",
+    baseUrl: embedForm.value.baseUrl.trim(),
+    apiKey: embedForm.value.apiKey,
+    model: embedForm.value.model.trim(),
+  };
+}
+
+function formError(target: "chat" | "embedding"): string {
+  const form = target === "chat" ? chatForm.value : embedForm.value;
+  if (!form.baseUrl.trim()) return "请填写接口地址";
+  if (!form.model.trim()) return "请填写模型名称";
+  if (!form.apiKey && !aiStatus.value?.[target].configured) {
+    return "请填写 API Key（首次接入必填）";
+  }
+  if (target === "chat" && chatForm.value.temperature.trim()) {
+    const value = Number(chatForm.value.temperature);
+    const max = chatForm.value.provider === "anthropic" ? 1 : 2;
+    if (Number.isNaN(value) || value < 0 || value > max) return `温度取值范围是 0 ~ ${max}`;
+  }
+  return "";
+}
+
+/** 从已填连接拉取 /v1/models，成功后展开可过滤的模型下拉。
+ *  只校验地址与密钥——模型名正是要获取的东西，不能反过来要求先填。 */
+async function fetchModels(target: "chat" | "embedding") {
+  const form = target === "chat" ? chatForm.value : embedForm.value;
+  if (!form.baseUrl.trim()) {
+    setTestMsg(target, "请先填写接口地址", false);
+    return;
+  }
+  if (!form.apiKey && !aiStatus.value?.[target].configured) {
+    setTestMsg(target, "请填写 API Key（首次接入必填）", false);
+    return;
+  }
+  modelsBusy.value = target;
+  try {
+    const form = buildForm(target);
+    const ids =
+      target === "chat"
+        ? await listAiModels({ chat: form })
+        : await listAiModels({ embedding: form });
+    if (target === "chat") {
+      chatModelOptions.value = ids;
+      chatPickerOpen.value = true;
+    } else {
+      embedModelOptions.value = ids;
+      embedPickerOpen.value = true;
+    }
+    setTestMsg(target, `已获取 ${ids.length} 个模型，点击即可选用，输入文字可过滤`, true);
+  } catch (error) {
+    setTestMsg(target, errorMessage(error, "获取模型列表失败"), false);
+  } finally {
+    modelsBusy.value = "";
+  }
+}
+
+async function testChannel(target: "chat" | "embedding") {
+  const problem = formError(target);
+  if (problem) {
+    setTestMsg(target, problem, false);
+    return;
+  }
+  aiBusy.value = true;
+  try {
+    const form = buildForm(target);
+    const result =
+      target === "chat"
+        ? await testAiSettings({ chat: form })
+        : await testAiSettings({ embedding: form });
+    if (target === "chat") {
+      setTestMsg(target, `连接成功，模型回应：「${result.chatReply}」`, true);
+    } else {
+      const dims = result.dimensions;
+      const expected = aiStatus.value?.embedding.vectorDimensions ?? 1024;
+      setTestMsg(
+        target,
+        dims === expected
+          ? `连接成功，输出 ${dims} 维，与向量库一致`
+          : `连接成功，输出 ${dims} 维——与向量库的 ${expected} 维不一致，保存前请知悉`,
+        dims === expected,
+      );
+    }
+  } catch (error) {
+    setTestMsg(target, errorMessage(error, "连接失败"), false);
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+async function saveChannel(target: "chat" | "embedding") {
+  const problem = formError(target);
+  if (problem) {
+    setTestMsg(target, problem, false);
+    return;
+  }
+  aiBusy.value = true;
+  try {
+    const form = buildForm(target);
+    aiStatus.value =
+      target === "chat"
+        ? await saveAiSettings({ chat: form })
+        : await saveAiSettings({ embedding: form });
+    setTestMsg(target, "已保存并立即生效", true);
+    ui.toast(target === "chat" ? "对话模型已接入，立即生效" : "向量模型已接入，立即生效");
+  } catch (error) {
+    setTestMsg(target, errorMessage(error, "保存失败"), false);
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+function setTestMsg(target: "chat" | "embedding", text: string | null, ok: boolean) {
+  const message = text === null ? null : { text, ok };
+  if (target === "chat") chatTestMsg.value = message;
+  else embedTestMsg.value = message;
 }
 
 function clearAll() {
@@ -937,5 +1413,246 @@ function clearAll() {
 
 .link-btn.danger:hover {
   color: var(--danger);
+}
+
+/* ---- AI 模型折叠块（高级栏第一行） ---- */
+
+/* 折叠头：状态点 + 标题摘要 + 旋转箭头，点击整行展开/收起 */
+.ai-fold > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius);
+  transition: background 0.14s ease;
+}
+
+.ai-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-fold > summary .item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-fold > summary:hover .item-label {
+  color: var(--ink);
+}
+
+.fold-arrow {
+  flex: none;
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 12px;
+  transition: transform 0.16s ease;
+}
+
+.ai-fold[open] > summary .fold-arrow {
+  transform: rotate(90deg);
+}
+
+.fold-body {
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 模型名称占满整行：输入框 + 获取列表按钮 */
+.field-wide {
+  grid-column: 1 / -1;
+}
+
+.model-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.model-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 「获取列表」与输入框等高：按钮自身 padding 归零，由拉伸撑起 */
+.model-fetch-btn {
+  flex: none;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.model-picker {
+  position: relative;
+}
+
+/* 自定义模型下拉：可滚动看全列表，样式走项目变量（暗色主题一致） */
+.model-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.model-panel-head {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: var(--faint);
+  border-bottom: 1px solid var(--line);
+}
+
+.model-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.model-option {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.model-option:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+}
+
+.model-empty {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+/* 温度等高级选项：默认收起，弱化文字样式（同「其他导入方式」的折叠） */
+.ai-advanced {
+  margin-top: 2px;
+}
+
+.ai-advanced > summary {
+  font-size: 12px;
+  color: var(--faint);
+  cursor: pointer;
+  list-style: none;
+}
+
+.ai-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-advanced > summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 6px;
+  transition: transform 0.16s ease;
+}
+
+.ai-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.ai-advanced > summary:hover {
+  color: var(--mute);
+}
+
+/* ---- AI 模型面板 ---- */
+.ai-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 通道小节头：指示灯 + 标题一行 */
+.ai-channel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-channel .dot {
+  margin-top: 0;
+}
+
+.ai-channel-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ai-channel-hint {
+  margin: -6px 0 0 15px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--faint);
+}
+
+/* 弱化说明：无边框无背景，同 item-hint 语言 */
+.ai-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--faint);
+}
+
+.ai-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+@media (max-width: 640px) {
+  .ai-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 试连 / 保存的结果：绿点 = 测通，红字 = 失败；错误详情可能多行，点对齐首行 */
+.ai-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--mute);
+  word-break: break-all;
+}
+
+.ai-result.bad {
+  color: var(--danger);
+}
+
+/* 维度约束说明：常驻提示，用弱化底色与正文区分 */
+.ai-note {
+  margin: 0;
+  padding: 8px 11px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  border-radius: var(--radius);
 }
 </style>

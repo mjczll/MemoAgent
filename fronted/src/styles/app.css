@@ -1720,17 +1720,6 @@ select {
   color: var(--ink-2);
 }
 
-.ai-block {
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius);
-  background: linear-gradient(180deg, var(--accent-soft), transparent 62%), var(--surface);
-}
-
-.ai-block .panel-head {
-  color: var(--accent-2);
-  border-bottom-color: var(--accent-line);
-}
-
 /* ---------- 可折叠 ---------- */
 details.fold {
   border: 1px solid var(--line);

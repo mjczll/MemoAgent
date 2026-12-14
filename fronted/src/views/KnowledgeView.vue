@@ -80,12 +80,12 @@
         </div>
       </div>
 
-      <EmptyState
+      <EmptyHero
         v-if="!groups.length"
-        icon="📚"
+        variant="knowledge"
         title="没有匹配的知识条目"
         hint="换个关键词或领域试试。"
-      </EmptyState>
+      />
     </template>
   </div>
 </template>
@@ -94,6 +94,7 @@
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import EmptyState from "@/components/base/EmptyState.vue";
+import EmptyHero from "@/components/base/EmptyHero.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
 import FilterSearch from "@/components/base/FilterSearch.vue";
 import FilterSegment from "@/components/base/FilterSegment.vue";

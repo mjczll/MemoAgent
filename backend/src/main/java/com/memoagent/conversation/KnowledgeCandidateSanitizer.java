@@ -15,7 +15,8 @@ import java.util.Set;
  */
 public final class KnowledgeCandidateSanitizer {
 
-    static final int MIN_CONTENT = 40;
+    /** 只拦半句口号类的碎片（如「用 Redis 就好了」），按去标点去空白后的长度算；内容是否完整独立可复用由提示词判定，不设机械字数门槛 */
+    static final int MIN_CONTENT = 10;
     static final int MIN_EVIDENCE = 6;
     static final int MAX_CANDIDATES = 3;
     static final int MAX_TAGS = 5;
@@ -66,7 +67,8 @@ public final class KnowledgeCandidateSanitizer {
     private static StoredKnowledgeCandidate convert(KnowledgeCandidate item, List<String> normalizedLines, String reference) {
         String title = clean(item.getTitle(), MAX_TITLE);
         String content = clean(item.getContent(), Integer.MAX_VALUE);
-        if (title.isBlank() || content.length() < MIN_CONTENT) {
+        // 碎片判断用归一化长度：剔除空白和标点后仍成不了句的才拒
+        if (title.isBlank() || normalize(content).length() < MIN_CONTENT) {
             return null;
         }
         String evidence = item.getEvidence() == null ? "" : item.getEvidence().trim();

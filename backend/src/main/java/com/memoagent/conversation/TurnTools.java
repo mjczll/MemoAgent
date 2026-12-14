@@ -73,7 +73,7 @@ public class TurnTools {
         this.hits = hits == null ? List.of() : List.copyOf(hits);
     }
 
-    @Tool(name = "offerOrganize", description = "用户已经讲了自己怎么做的或收获，或明确说帮我整理、就这些时必须调用。只描述现象、开场、继续追问、解释概念、回答旧记录时不要调用。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
+    @Tool(name = "offerOrganize", description = "用户已经讲了自己怎么做的或收获，或明确说帮我整理、就这些时必须调用。只描述现象、开场、继续追问、解释概念、回答旧记录时不要调用。回顾历史记录时也不要调用，除非用户明确要求保存这次回顾或补充了新的亲身经历。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
     public String offerOrganize() {
         organize = true;
         return "已记下，可以请用户整理。";
@@ -99,7 +99,7 @@ public class TurnTools {
         return "已记下补充，要等用户同意才会写入知识库。";
     }
 
-    @Tool(name = "linkKnowledge", description = "候选知识与用户正在讲的事是同一主题时必须调用，包括用户只描述了现象的那一轮。knowledgeIds 只能来自候选记录。日记和经验不要放进这个工具。")
+    @Tool(name = "linkKnowledge", description = "候选知识与用户正在讲的事是同一主题，且在具体问题、方法或原理上有直接关联时必须调用，包括用户只描述了现象的那一轮。仅领域相同不算直接关联。knowledgeIds 只能来自候选记录。日记和经验不要放进这个工具。")
     public String linkKnowledge(@ToolParam(description = "候选知识 id") List<Long> knowledgeIds) {
         int added = addLinks(knowledgeIds);
         if (added == 0) {

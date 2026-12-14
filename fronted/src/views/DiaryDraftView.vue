@@ -52,8 +52,8 @@
           </div>
         </section>
 
-        <!-- 经验提炼：完整宽度的 2×2 结构化编辑区 -->
-        <section v-if="draft.incident && autoExtract" class="editor-panel">
+        <!-- 经验提炼：完整宽度的 2×2 结构化编辑区（复盘草稿是 AI 回顾报告，不产经验卡，不显示） -->
+        <section v-if="!draft.review && draft.incident && autoExtract" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
             <span v-if="!expOpen" class="small faint">已生成 {{ expFilledCount }} 项</span>

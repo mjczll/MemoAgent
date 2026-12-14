@@ -1,6 +1,50 @@
 <template>
-  <div v-if="loading" class="fade-in">
-    <EmptyState icon="📔" title="正在打开日记" hint="正在从后端读取这篇记录。" />
+  <!-- 整页骨架只在没有任何缓存数据（如直接刷新 URL）时出现；
+       从列表点进来时用列表缓存直显头部，正文与侧栏数据后台补齐 -->
+  <div v-if="loading && !diary" class="fade-in" aria-busy="true" aria-label="正在打开日记">
+    <span class="crumb skeleton" style="display: inline-block; width: 64px; height: 14px"></span>
+
+    <div class="detail-head">
+      <div class="row between wrap">
+        <div style="min-width: 260px; flex: 1">
+          <div class="skeleton" style="height: 28px; width: 40%; margin-bottom: 12px"></div>
+          <div class="skeleton skel-line" style="width: 180px"></div>
+          <div class="row" style="gap: 8px; margin-top: 14px">
+            <span class="skeleton" style="height: 20px; width: 64px; border-radius: 999px"></span>
+            <span class="skeleton" style="height: 20px; width: 52px; border-radius: 999px"></span>
+            <span class="skeleton" style="height: 20px; width: 70px; border-radius: 999px"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="split">
+      <div class="panel">
+        <div class="panel-head"><b>正文</b></div>
+        <div class="panel-body">
+          <div class="skeleton skel-line"></div>
+          <div class="skeleton skel-line" style="width: 92%"></div>
+          <div class="skeleton skel-line" style="width: 96%"></div>
+          <div class="skeleton skel-line" style="width: 88%"></div>
+          <div class="skeleton skel-line" style="width: 60%"></div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="panel">
+          <div class="panel-head"><b>关联经验</b></div>
+          <div class="panel-body">
+            <div class="skeleton skel-line" style="width: 72%"></div>
+            <div class="skeleton skel-line" style="width: 55%"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><b>关联日记</b></div>
+          <div class="panel-body">
+            <div class="skeleton skel-line" style="width: 66%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div v-else-if="diary" class="fade-in">
@@ -33,7 +77,13 @@
           <span class="small faint">{{ relative(diary.createdAt) }}记录</span>
         </div>
         <div class="panel-body">
-          <MarkdownView :text="diary.content" />
+          <div v-if="bodyLoading && !diary.content" aria-hidden="true">
+            <div class="skeleton skel-line"></div>
+            <div class="skeleton skel-line" style="width: 92%"></div>
+            <div class="skeleton skel-line" style="width: 88%"></div>
+            <div class="skeleton skel-line" style="width: 60%"></div>
+          </div>
+          <MarkdownView v-else :text="diary.content" />
         </div>
       </div>
 
@@ -70,6 +120,11 @@
             <span class="small faint">{{ experiences.length }} 条</span>
           </div>
           <div class="panel-body stack" style="gap: 6px">
+            <template v-if="bodyLoading && !experiences.length">
+              <div class="skeleton skel-line" style="width: 72%"></div>
+              <div class="skeleton skel-line" style="width: 55%"></div>
+            </template>
+            <template v-else>
             <button
               v-for="item in experiences"
               :key="item.id"
@@ -145,6 +200,7 @@
             >
               {{ savingExperiences ? "保存中…" : "保存选中的经验" }}
             </button>
+            </template>
           </div>
         </div>
 
@@ -243,6 +299,8 @@ interface OrganizedExperience extends ExperienceCandidate {
 
 const confirmDelete = ref(false);
 const loading = ref(true);
+/** 正文与经验/知识仍在后台补齐：有缓存直显时，正文与经验面板显示局部骨架 */
+const bodyLoading = ref(true);
 const removing = ref(false);
 const extracting = ref(false);
 const extracted = ref(false);
@@ -343,15 +401,25 @@ const wikiLinks = computed(() => (diary.value ? extractWikiLinks(diary.value.con
 watch(
   diaryId,
   async (id) => {
-    loading.value = true;
     candidates.value = [];
     extracted.value = false;
     extractError.value = "";
     autoCandidates.value = [];
     clearCandidateTimer();
-    await library.refreshExperiences();
-    await library.refreshKnowledge();
-    diary.value = id ? await library.fetchDiary(id) : undefined;
+    // 列表页已把标题/日期/来源/标签写入 store：先用缓存直显页面结构，
+    // 只有完全无缓存（直接刷新 URL 进入）时才显示整页骨架屏。
+    const cached = id ? library.diaries.find((row) => row.id === id) : undefined;
+    diary.value = cached ? { ...cached } : undefined;
+    loading.value = !diary.value;
+    bodyLoading.value = true;
+    // 日记本体与经验/知识并行拉取，完成后用完整数据（含正文）替换缓存摘要
+    const [full] = await Promise.all([
+      id ? library.fetchDiary(id) : Promise.resolve(undefined),
+      library.refreshExperiences(),
+      library.refreshKnowledge(),
+    ]);
+    if (full) diary.value = full;
+    bodyLoading.value = false;
     loading.value = false;
     // 手写日记且还没有经验卡：候选可能还在后台生成，补拉两次
     if (diary.value?.origin === "manual" && !experiences.value.length) {

@@ -343,8 +343,11 @@ public final class MarkdownRenderer {
         return String.join("\n", lines);
     }
 
+    /** 旧版曾把缺失字段写成「待补充」入库；导出时不把它当实际内容（存量数据兼容，新数据直接存空串） */
+    private static final String PENDING_TEXT = "待补充";
+
     private static void section(List<String> lines, String heading, String body) {
-        if (!StringUtils.hasText(body)) {
+        if (!StringUtils.hasText(body) || PENDING_TEXT.equals(body.trim())) {
             return;
         }
         lines.add("## " + heading);

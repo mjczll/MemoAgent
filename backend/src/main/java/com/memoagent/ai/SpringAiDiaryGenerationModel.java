@@ -1,28 +1,29 @@
 package com.memoagent.ai;
 
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "spring.ai.model.chat", havingValue = "openai")
 public class SpringAiDiaryGenerationModel implements DiaryGenerationModel {
 
     private final ChatClient chatClient;
+    private final AiSettingsService settings;
     private final String diaryPrompt;
     private final String experiencePrompt;
     private final String knowledgePrompt;
 
-    public SpringAiDiaryGenerationModel(ChatClient.Builder builder) {
+    public SpringAiDiaryGenerationModel(ChatClient.Builder builder, AiSettingsService settings) {
         this.chatClient = builder.build();
-        this.diaryPrompt = PromptFiles.load("prompts/diary-generation.st");
-        this.experiencePrompt = PromptFiles.load("prompts/experience-extraction.st");
-        this.knowledgePrompt = PromptFiles.load("prompts/knowledge-extraction.st");
+        this.settings = settings;
+        String core = PromptFiles.load("prompts/core-policy.st") + "\n\n";
+        this.diaryPrompt = core + PromptFiles.load("prompts/diary-generation.st");
+        this.experiencePrompt = core + PromptFiles.load("prompts/experience-extraction.st");
+        this.knowledgePrompt = core + PromptFiles.load("prompts/knowledge-extraction.st");
     }
 
     @Override
     public boolean available() {
-        return true;
+        return settings.chatConfigured();
     }
 
     @Override

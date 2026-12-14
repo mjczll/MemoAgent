@@ -7,12 +7,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-final class PromptFiles {
+public final class PromptFiles {
 
     private PromptFiles() {
     }
 
-    static String load(String path) {
+    public static String load(String path) {
         ClassPathResource resource = new ClassPathResource(path);
         if (!resource.exists()) {
             throw new IllegalStateException("缺少提示词 " + path);

@@ -58,10 +58,12 @@ public final class DraftSanitizer {
         draft.setTags(cleanTags(source.getTags(), reference));
         draft.setSummary(firstText(omitCommands(source.getSummary()), Texts.truncate(joined, 60)));
         draft.setContent(firstText(omitCommands(source.getContent()), joined));
-        draft.setProblem(firstText(omitCommands(source.getProblem()), lineAt(lines, 2)));
-        draft.setCause(firstText(omitCommands(source.getCause()), lineAt(lines, 1)));
-        draft.setSolution(firstText(omitCommands(source.getSolution()), lineAt(lines, 3)));
-        draft.setLesson(firstText(omitCommands(source.getLesson()), lineAt(lines, lines.size() - 1)));
+        // 四件套只取模型从用户原话里提炼的内容，缺失就是空串。
+        // 不再按位置把用户原话猜进字段——那会把任意一句话错配成「原因」「解决方案」，属于字段编造。
+        draft.setProblem(omitCommands(source.getProblem()));
+        draft.setCause(omitCommands(source.getCause()));
+        draft.setSolution(omitCommands(source.getSolution()));
+        draft.setLesson(omitCommands(source.getLesson()));
         if (!draft.isIncident()) {
             draft.setContent("");
             draft.setProblem("");
@@ -73,9 +75,9 @@ public final class DraftSanitizer {
     }
 
     /**
-     * 复盘草稿：素材是助手写好的复盘正文，落成 origin=review 的日记 + 一张经验。
-     * 字段结构与采访整理一致（四件套必须出现，草稿页才会显示同样的面板），
-     * 但不产知识候选——复盘是二次概括，不能直接进知识库。
+     * 复盘草稿：素材是助手写好的复盘正文，落成 origin=review 的回顾日记。
+     * 复盘是 AI 写的报告，不产经验卡：四件套恒为空串，commit 时走 review 分支只落日记。
+     * 不产知识候选——复盘是二次概括，不能直接进知识库。
      */
     public static StoredDraft sanitizeReview(DraftReply reply, String reviewText) {
         DraftReply source = reply == null ? new DraftReply() : reply;
@@ -93,10 +95,10 @@ public final class DraftSanitizer {
         }
         draft.setSummary(firstText(omitCommands(source.getSummary()), Texts.truncate(fallback, 60)));
         draft.setContent(firstText(omitCommands(source.getContent()), fallback));
-        draft.setProblem(firstText(omitCommands(source.getProblem()), "待补充"));
-        draft.setCause(firstText(omitCommands(source.getCause()), "待补充"));
-        draft.setSolution(firstText(omitCommands(source.getSolution()), "待补充"));
-        draft.setLesson(firstText(omitCommands(source.getLesson()), "待补充"));
+        draft.setProblem(omitCommands(source.getProblem()));
+        draft.setCause(omitCommands(source.getCause()));
+        draft.setSolution(omitCommands(source.getSolution()));
+        draft.setLesson(omitCommands(source.getLesson()));
         return draft;
     }
 
@@ -165,14 +167,6 @@ public final class DraftSanitizer {
             return new ArrayList<>();
         }
         return new ArrayList<>(Texts.modelTags(tags.stream().filter(tag -> tag != null && !commandOnly(tag)).toList(), reference));
-    }
-
-    private static String lineAt(List<String> lines, int index) {
-        if (lines.isEmpty()) {
-            return "待补充";
-        }
-        int safe = Math.max(0, Math.min(index, lines.size() - 1));
-        return lines.get(safe);
     }
 
     private static String firstText(String preferred, String fallback) {

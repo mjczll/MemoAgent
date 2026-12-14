@@ -846,8 +846,9 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /**
-     * 复盘落库：一篇 origin=review 的日记 + 一张经验卡，字段结构与采访整理一致。
-     * 知识不自动产生——复盘对话里没有用户点过同意的补充，知识数保持 0。
+     * 复盘落库：一篇 origin=review 的回顾日记。
+     * 复盘是 AI 写的报告，不再自动生成经验卡——AI 归纳不伪装成用户经历；
+     * 对话里用户确认过的知识补充独立落库（与采访整理的无经验分支同一处理）。
      */
     private CommitResult commitReview(StoredDraft draft, List<ConversationMessage> messages, ConversationCommitRequest request) {
         if (!StringUtils.hasText(draft.getTitle()) || !StringUtils.hasText(draft.getContent())) {
@@ -860,29 +861,29 @@ public class ConversationServiceImpl implements ConversationService {
         diaryRequest.setDate(draftDate(draft));
         diaryRequest.setOrigin(DiaryOrigins.REVIEW);
         diaryRequest.setTags(draft.getTags());
-        // 勾选的相关日记只建 diary—diary 关联；经验卡留在各自来源日记下
+        // 勾选的相关日记只建 diary—diary 关联
         diaryRequest.setRelatedDiaryIds(request == null ? null : request.getRelatedDiaryIds());
         DiaryDetailVO diary = diaryService.create(diaryRequest);
 
-        ExperienceCreateRequest experienceRequest = new ExperienceCreateRequest();
-        experienceRequest.setDiaryId(diary.getId());
-        experienceRequest.setTitle(Texts.truncate(draft.getTitle() + " —— 复盘提炼", 200));
-        experienceRequest.setProblem(blankToPending(draft.getProblem()));
-        experienceRequest.setCause(blankToPending(draft.getCause()));
-        experienceRequest.setSolution(blankToPending(draft.getSolution()));
-        experienceRequest.setLesson(blankToPending(draft.getLesson()));
-        experienceRequest.setDomain(draft.getDomain());
-        experienceRequest.setTags(draft.getTags());
-        experienceRequest.setKnowledgeIds(mergedIds(acceptedKnowledgeIds(messages), request == null ? null : request.getKnowledgeIds()));
-        experienceRequest.setNewKnowledge(mergedKnowledge(supplementDrafts(messages), request));
-        ExperienceDetailVO experience = experienceService.create(experienceRequest);
-        experienceService.attachToDiary(diary.getId(), request == null ? null : request.getExperienceIds());
-
         CommitResult result = new CommitResult();
         result.setDiaryId(diary.getId());
-        result.setExperienceId(experience.getId());
-        result.setKnowledgeIds(experience.getKnowledgeIds());
+        createStandaloneKnowledge(mergedKnowledge(supplementDrafts(messages), request), result);
         return result;
+    }
+
+    /** 用户确认过、又不依托经验卡落库的知识候选：逐条独立写入知识库。 */
+    private void createStandaloneKnowledge(List<KnowledgeDraftRequest> drafts, CommitResult result) {
+        for (KnowledgeDraftRequest knowledgeDraft : drafts) {
+            KnowledgeCreateRequest create = new KnowledgeCreateRequest();
+            create.setTitle(knowledgeDraft.getTitle());
+            create.setCategory(knowledgeDraft.getCategory());
+            create.setDomain(knowledgeDraft.getDomain());
+            create.setSummary(knowledgeDraft.getSummary());
+            create.setContent(knowledgeDraft.getContent());
+            create.setTags(knowledgeDraft.getTags());
+            create.setMastery("待补充");
+            result.getKnowledgeIds().add(knowledgeService.create(create).getId());
+        }
     }
 
     private CommitResult commitIncident(StoredDraft draft, List<ConversationMessage> messages, ConversationCommitRequest request) {        if (!StringUtils.hasText(draft.getTitle()) || !StringUtils.hasText(draft.getContent())) {
@@ -910,10 +911,10 @@ public class ConversationServiceImpl implements ConversationService {
             ExperienceCreateRequest experienceRequest = new ExperienceCreateRequest();
             experienceRequest.setDiaryId(diary.getId());
             experienceRequest.setTitle(Texts.truncate(draft.getTitle(), 200));
-            experienceRequest.setProblem(blankToPending(draft.getProblem()));
-            experienceRequest.setCause(blankToPending(draft.getCause()));
-            experienceRequest.setSolution(blankToPending(draft.getSolution()));
-            experienceRequest.setLesson(blankToPending(draft.getLesson()));
+            experienceRequest.setProblem(trimOrEmpty(draft.getProblem()));
+            experienceRequest.setCause(trimOrEmpty(draft.getCause()));
+            experienceRequest.setSolution(trimOrEmpty(draft.getSolution()));
+            experienceRequest.setLesson(trimOrEmpty(draft.getLesson()));
             experienceRequest.setDomain(draft.getDomain());
             experienceRequest.setTags(draft.getTags());
             experienceRequest.setKnowledgeIds(mergedIds(acceptedKnowledgeIds(messages), request == null ? null : request.getKnowledgeIds()));
@@ -924,17 +925,7 @@ public class ConversationServiceImpl implements ConversationService {
             result.setKnowledgeIds(experience.getKnowledgeIds());
         } else {
             // 无经验载体：用户同意写入的知识候选直接落知识库（独立条目），已有经验仍可挂到日记
-            for (KnowledgeDraftRequest knowledgeDraft : mergedKnowledge(supplementDrafts(messages), request)) {
-                KnowledgeCreateRequest create = new KnowledgeCreateRequest();
-                create.setTitle(knowledgeDraft.getTitle());
-                create.setCategory(knowledgeDraft.getCategory());
-                create.setDomain(knowledgeDraft.getDomain());
-                create.setSummary(knowledgeDraft.getSummary());
-                create.setContent(knowledgeDraft.getContent());
-                create.setTags(knowledgeDraft.getTags());
-                create.setMastery("待补充");
-                result.getKnowledgeIds().add(knowledgeService.create(create).getId());
-            }
+            createStandaloneKnowledge(mergedKnowledge(supplementDrafts(messages), request), result);
             experienceService.attachToDiary(diary.getId(), request == null ? null : request.getExperienceIds());
         }
         return result;
@@ -1405,8 +1396,9 @@ public class ConversationServiceImpl implements ConversationService {
         return vo;
     }
 
-    private String blankToPending(String value) {
-        return StringUtils.hasText(value) ? value.trim() : "待补充";
+    /** 缺失字段入库存空字符串：「待补充」是 UI 展示状态，不是用户事实，不进数据库。 */
+    private String trimOrEmpty(String value) {
+        return StringUtils.hasText(value) ? value.trim() : "";
     }
 
     private String blankToEmpty(String value) {

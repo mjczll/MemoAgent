@@ -17,6 +17,7 @@
 --   对话      conversation / conversation_message
 --   异步任务  vector_task
 --   个人偏好  profile
+--   模型接入  ai_settings
 --   Obsidian  obsidian_plugin / obsidian_import_task /
 --             obsidian_import_task_file / obsidian_sync_state
 -- PostgreSQL 侧的 vector_asset 不在这里，见 db/vector-init.sql。
@@ -323,3 +324,16 @@ CREATE TABLE IF NOT EXISTS obsidian_sync_state (
     UNIQUE KEY uk_sync_install_path (installation_id, path_hash),
     KEY idx_sync_asset (user_id, asset_type, asset_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Obsidian 同步快照（用于删除同步与冲突判定）';
+
+-- ---------------------------------------------------------------------------
+-- 模型接入配置（apiKey AES-256-GCM 加密，主密钥=环境变量 MEMOAGENT_CONFIG_SECRET）
+-- 后端启动时若本表无记录且 config/ai-settings.json 存在，会自动导入并把文件改名 .imported.bak
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+    user_id    BIGINT   NOT NULL COMMENT '用户 id（当前单用户固定 1）',
+    config     LONGTEXT NOT NULL COMMENT '模型接入配置 JSON；其中 apiKey 为 AES-GCM 密文（enc:v1: 前缀）',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='模型接入配置（apiKey 加密存储）';

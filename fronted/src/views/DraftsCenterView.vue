@@ -49,14 +49,12 @@
           <button class="icon-btn row-delete" title="删除草稿" @click.stop="remove(item)">✕</button>
         </div>
       </div>
-      <EmptyState
+      <EmptyHero
         v-if="!loading && !error && !merged.length"
-        icon="✓"
+        variant="drafts"
         title="没有待确认的草稿"
         hint="采访或复盘整理后生成的草稿会出现在这里；写日记时取消或误关也可保存为草稿。"
-      >
-        <button class="btn primary sm" @click="router.push('/')">去开始一次对话</button>
-      </EmptyState>
+      />
     </div>
 
     <!-- 删除草稿确认：AI / 手动草稿统一弹窗确认，防误触 -->
@@ -88,6 +86,7 @@ import { discardConversationDraft } from "@/api/conversation";
 import { useConversationStore } from "@/stores/conversation";
 import type { ConversationListItem } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
+import EmptyHero from "@/components/base/EmptyHero.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import { relative } from "@/lib/format";
 import { AUTO_REVIEW_TITLE_PREFIX } from "@/lib/constants";

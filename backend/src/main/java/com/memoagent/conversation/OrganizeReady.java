@@ -12,6 +12,9 @@ public final class OrganizeReady {
             "可以整理",
             "整理成日记",
             "整理成记录",
+            "帮我保存",
+            "存下来",
+            "保存这次回顾",
     };
 
     private static final String[] SPOKEN = {
@@ -28,10 +31,11 @@ public final class OrganizeReady {
         if (explicit(latest(userTexts))) {
             return true;
         }
-        // 复盘：助手已经调过取数工具、正文也写出来了，放行「整理」按钮。
-        // 不能套 storyReady——复盘对话里用户只问了一句「这个月做了什么」，字数不达标。
+        // 复盘默认不弹整理按钮（与 offerOrganize 工具契约一致：回顾只在用户明确要求保存时调用）。
+        // 模型按契约调用过（modelReady），或用户在复盘里补充了足够的新亲身经历（storyReady），才放行。
+        // 不能套 storyReady 单独裁决——复盘对话里用户只问了一句「这个月做了什么」，字数不达标。
         if (TurnSanitizer.REVIEW.equals(kind)) {
-            return true;
+            return modelReady || storyReady(userTexts);
         }
         if (TurnSanitizer.SUPPLEMENT.equals(kind) || TurnSanitizer.RECALL.equals(kind)) {
             return false;

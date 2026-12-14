@@ -76,14 +76,12 @@
           <div class="desc">{{ item.summary }}</div>
         </div>
       </div>
-      <EmptyState
+      <EmptyHero
         v-if="!loading && !error && !list.length"
-        icon="📔"
+        variant="diary"
         title="还没有匹配的日记"
         hint="换个关键词或筛选条件，也可以直接写一篇。"
-      >
-        <button class="btn primary sm" @click="router.push('/diaries/new')">写日记</button>
-      </EmptyState>
+      />
     </div>
   </div>
 </template>
@@ -93,6 +91,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import EmptyState from "@/components/base/EmptyState.vue";
+import EmptyHero from "@/components/base/EmptyHero.vue";
 import FilterBar from "@/components/base/FilterBar.vue";
 import FilterSearch from "@/components/base/FilterSearch.vue";
 import FilterSegment from "@/components/base/FilterSegment.vue";

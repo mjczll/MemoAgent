@@ -1,37 +1,31 @@
 package com.memoagent.conversation;
 
+import com.memoagent.ai.AiSettingsService;
 import com.memoagent.ai.ModelCallRetry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 @Slf4j
 @Component
-@ConditionalOnProperty(name = "spring.ai.model.chat", havingValue = "openai")
 public class SpringAiConversationModel implements ConversationModel {
 
     private final ChatClient chatClient;
+    private final AiSettingsService settings;
 
     /**
-     * 启动时把实际生效的模型和地址打到日志，切换本地/云端后可以直接从日志确认连的是哪个。
+     * ChatClient 持有的是 DynamicChatModel（容器唯一的 ChatModel Bean），
+     * 设置页保存新连接时 swap 其内部 delegate 即可全链路生效，无需重建本类。
      */
-    public SpringAiConversationModel(ChatClient.Builder builder,
-                                     @Value("${spring.ai.openai.base-url:未配置}") String baseUrl,
-                                     @Value("${spring.ai.openai.chat.options.model:未配置}") String model) {
+    public SpringAiConversationModel(ChatClient.Builder builder, AiSettingsService settings) {
         this.chatClient = builder.build();
-        log.info("模型已就绪：{} @ {}（{}）", model, baseUrl, isLocal(baseUrl) ? "本地" : "远程");
-    }
-
-    private static boolean isLocal(String baseUrl) {
-        return baseUrl.contains("localhost") || baseUrl.contains("127.0.0.1") || baseUrl.contains("0.0.0.0");
+        this.settings = settings;
     }
 
     @Override
     public boolean available() {
-        return true;
+        return settings.chatConfigured();
     }
 
     @Override

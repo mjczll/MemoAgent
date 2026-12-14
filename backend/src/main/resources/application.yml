@@ -18,65 +18,27 @@ spring:
       write-dates-as-timestamps: false
   ai:
     model:
-      # 这里的 openai 指 OpenAI 兼容客户端，云端和本机 Ollama 都走这套协议，所以固定不变。
-      # 设成 none 可以完全关掉模型：对话仍能保存，只是不会有回复。
-      chat: ${MEMOAGENT_AI_CHAT:openai}
+      # 模型连接全部由用户在「设置 → 高级 → AI 模型」页配置（存 config/ai-settings.json，运行时热生效）。
+      # 这里的 none 用于关掉 Spring AI 的自动装配：容器里的模型 Bean 由
+      # DynamicChatModel / DynamicEmbeddingModel 按设置页的连接信息动态装配，
+      # 未接入时应用照常启动，只是对话、整理、向量等 AI 功能给出引导提示。
+      chat: none
+      embedding: none
+      # openai starter 还自带 audio / image / moderation 装配（各有独立开关，
+      # 且默认激活——javap 确认 matchIfMissing），不清掉会在启动时强要 API key 直接失败。
+      # 本项目全部用不到，显式关闭。
+      audio:
+        speech: none
+        transcription: none
+      image: none
+      moderation: none
 
-# 对话模型切换。这里是 dev / prod 共用的唯一开关，两个 profile 文件都不再各自写死 provider：
-#   cloud：远程 OpenAI 兼容接口，地址和模型见 cloud 段（各 profile 可覆盖）
-#   local：本机 Ollama，地址和模型见 local 段
-# 直接改下面 provider 这一行的 local / cloud，改完重启即可，不用动启动参数。
-# 切的是「选型」：连接参数始终取本文件的对应段 + 各 profile 的覆盖项，两套在两个环境里都备着。
-# 密钥不放在这个共用文件里：开发版放 application-dev.yml，发行版放 application-prod.yml。
-# 优先级：命令行参数 > 环境变量（MEMOAGENT_AI_PROVIDER）> 本文件。
+# 模型连接参数不再写在配置文件里。唯一可调的是设置文件的存放位置：
+# 默认放在工作目录的 config/ai-settings.json，容器化部署时把它挂到持久卷即可。
 memoagent:
   ai:
-    provider: ${MEMOAGENT_AI_PROVIDER:cloud}
-    cloud:
-      # Spring AI 1.0.3 会自己补 /v1/chat/completions，地址不要带 /v1
-      # 默认走 OpenRouter（聚合网关，OpenAI 兼容）；模型 ID 带厂商前缀，完整列表见 openrouter.ai/models
-      # 选型要求：supported_parameters 必须含 tools（对话记者依赖工具调用，不支持的工具流程全断）
-      base-url: ${MEMOAGENT_AI_BASE_URL:https://openrouter.ai/api}
-      model: ${MEMOAGENT_AI_MODEL:nvidia/nemotron-3.5-super-vl:free}
-      temperature: 0.4
-    local:
-      # 同理，本地地址也不要写成 http://localhost:11434/v1
-      base-url: ${MEMOAGENT_OLLAMA_BASE_URL:http://localhost:11434}
-      # Ollama 不校验密钥，但这个客户端要求值非空
-      api-key: ollama
-      model: ${MEMOAGENT_OLLAMA_MODEL:qwen3.5:4b}
-      # 本地模型指令遵循弱一些，温度调低更稳
-      temperature: 0.2
+    settings-path: ${MEMOAGENT_AI_SETTINGS_PATH:./config/ai-settings.json}
 
-  # 向量化模型单独选源，和上面的对话模型互不绑定。
-  # Spring AI 1.0.3 允许 embedding 用专属 base-url / api-key 覆盖全局连接属性，
-  # 所以「对话走云端 + 向量走本机 Ollama」这类混搭只改这里，不需要额外写 Java 配置。
-  # 这也是 dev / prod 共用的唯一开关：改下面 provider 这一行的 local / cloud，两个环境都听它。
-  #   cloud：阿里云百炼 text-embedding-v3（当前默认，1024 维）；密钥见各 profile 的 cloud.api-key
-  #   local：本机 Ollama bge-m3；需要 ollama pull bge-m3 且 11434 在监听
-  # 环境变量 MEMOAGENT_EMBEDDING_PROVIDER 仍可临时覆盖；改了文件不生效时先检查是否设过它。
-  # 优先级：命令行参数 > 环境变量 > 本文件。
-  embedding:
-    provider: ${MEMOAGENT_EMBEDDING_PROVIDER:local}
-    local:
-      base-url: ${MEMOAGENT_OLLAMA_BASE_URL:http://localhost:11434}
-      api-key: ollama
-      # bge-m3 输出 1024 维，与 vector_asset 的 vector(1024) 对齐
-      model: ${MEMOAGENT_EMBEDDING_MODEL:bge-m3}
-    cloud:
-      # 默认：阿里云百炼的 OpenAI 兼容文本向量（text-embedding-v3）。
-      # 地址不带 /v1 —— Spring AI 会补成 /compatible-mode/v1/embeddings。
-      # 老域名 dashscope.aliyuncs.com 仍可用；若改用带 WorkspaceId 的新域名，整段替换 base-url。
-      base-url: ${MEMOAGENT_EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode}
-      # 百炼的 DASHSCOPE_API_KEY 与对话接口的密钥不同，必须独立配置，不能沿用全局 key。
-      # 这里是兜底：优先读 MEMOAGENT_EMBEDDING_API_KEY，没设则读 DASHSCOPE_API_KEY；
-      # 两个 profile 文件都留了填写位，想纯靠配置文件就在那里填实际值（共用文件不要写真实密钥）。
-      # 都不设时 cloud 模式启动即报错。若走聚合平台，用三个环境变量覆盖地址 / 模型 ID / Key。
-      api-key: "${MEMOAGENT_EMBEDDING_API_KEY:${DASHSCOPE_fAPI_KEY:}}"
-      # v3 默认输出 1024 维，与 vector_asset 的 vector(1024) 对齐，无需重建表。
-      # 也可换 text-embedding-v4（同样默认 1024 维）。换成非 1024 维模型时，
-      # 要同步改 db/vector-init.sql 与 memoagent.vector.dimensions 并重建表。
-      model: ${MEMOAGENT_CLOUD_EMBEDDING_MODEL:text-embedding-v3}
 
   # 向量库。只存向量和回指 MySQL 的 source_id，日记/经验/知识的正文与关联仍在 MySQL。
   # 默认开启：每次启动都会连向量库并校验表，容器没起来会导致启动失败。

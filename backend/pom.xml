@@ -76,6 +76,12 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
+        <!-- Anthropic 协议支持：设置页选择 Anthropic 形式的对话模型时使用。
+             注意 Anthropic 官方不提供向量（embedding）接口，向量模型只有 OpenAI 兼容一条通道。 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-anthropic</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

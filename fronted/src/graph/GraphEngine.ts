@@ -356,6 +356,25 @@ export class GraphEngine {
     placeRing(freeDiaries, outerR);
     placeRing([...orphanChildren, ...rest], domainR + 200);
 
+    // 共线退化保护：单领域/少量节点时，初始位会精确落在同一坐标轴上
+    // （领域 0°、子节点 0°/180°、日记对齐领域角）。共线时斥力与引力的
+    // y 分量恒为 0，预跑再多轮也只会保持一条直线。给每个未钉死节点加
+    // 按 id 哈希的确定性微小偏移打破对称，力导向即可自然展开成松散布局；
+    // 哈希保证同一数据每次进入图谱的布局一致，不引入随机漂移。
+    const jitter = (seed: string): number => {
+      let h = 2166136261;
+      for (let i = 0; i < seed.length; i++) {
+        h ^= seed.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return ((h >>> 0) % 2000) / 2000 - 0.5; // -0.5 ~ 0.5
+    };
+    this.simNodes.forEach((nd) => {
+      if (nd.fx != null) return; // 钉死的领域节点不偏移
+      nd.x = (nd.x ?? 0) + jitter(nd.id) * 24;
+      nd.y = (nd.y ?? 0) + jitter(`${nd.id}#y`) * 24 + 0.001;
+    });
+
     // 用极弱的力做微调，不让节点飞远。参数读 this.forces（面板可调），
     // 不再硬编码——否则 setData 后用户的力度设置会被静默重置。
     const f = this.forces;
