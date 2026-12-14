@@ -383,6 +383,7 @@
           </div>
           <button class="link-btn danger" @click="clearAll">清空</button>
         </div>
+
       </section>
     </div>
 
@@ -1204,12 +1205,6 @@ async function saveChannel(target: "chat" | "embedding") {
   }
 }
 
-function setTestMsg(target: "chat" | "embedding", text: string | null, ok: boolean) {
-  const message = text === null ? null : { text, ok };
-  if (target === "chat") chatTestMsg.value = message;
-  else embedTestMsg.value = message;
-}
-
 function clearAll() {
   const ok = window.confirm(
     "确定要清除本地连接信息吗？\n\n这只会清空浏览器里的会话与偏好。不会删除 MemoAgent 后端的数据，也不会删除 Obsidian 中的 Markdown 文件。",
@@ -1221,6 +1216,13 @@ function clearAll() {
   ui.toast("本地设置已清空，正在重新载入…");
   window.setTimeout(() => window.location.reload(), 600);
 }
+
+function setTestMsg(target: "chat" | "embedding", text: string | null, ok: boolean) {
+  const message = text === null ? null : { text, ok };
+  if (target === "chat") chatTestMsg.value = message;
+  else embedTestMsg.value = message;
+}
+
 </script>
 
 <style scoped>

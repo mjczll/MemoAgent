@@ -560,7 +560,6 @@ watch(
     showToBottom.value = false;
     // 抽屉（引用）是跟着某条消息走的，换对话必须收起
     closeRefDrawer();
-    linkStatus.value = {};
     // 换会话必须无条件回到底部。旧实现依赖「消息文本总长度变化」才触发回底，
     // 长度恰好相同或与 showToBottom 竞态时会停在上一个会话的滚动位置，
     // 新会话从中间某段开始显示，看起来内容与标题对不上，滚一下才恢复。

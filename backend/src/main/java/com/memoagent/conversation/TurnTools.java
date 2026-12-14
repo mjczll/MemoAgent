@@ -73,13 +73,13 @@ public class TurnTools {
         this.hits = hits == null ? List.of() : List.copyOf(hits);
     }
 
-    @Tool(name = "offerOrganize", description = "用户已经讲了自己怎么做的或收获，或明确说帮我整理、就这些时必须调用。只描述现象、开场、继续追问、解释概念、回答旧记录时不要调用。回顾历史记录时也不要调用，除非用户明确要求保存这次回顾或补充了新的亲身经历。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
+    @Tool(name = "offerOrganize", description = "触发条件：用户讲了一件具体的问题或经历，并至少明确表达了其中一项——导致问题的明确原因（有因果依据）、为解决问题所做的尝试或办法（失败的也算）、或明确的经验收获，三类占其一即可调用；或明确说帮我整理、就这些。满足准入且剩下的缺失不会实质影响记录准确性时必须调用以结束采访，不要为补齐字段继续追问，也不要复述用户原话。只描述问题现象、不带因果的错误操作或单纯操作经过时不要调用，内容再长也一样，此时应继续追问原因、尝试和收获。解释概念、回答旧记录、回顾历史时不要调用，除非用户明确要求保存这次回顾。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
     public String offerOrganize() {
         organize = true;
         return "已记下，可以请用户整理。";
     }
 
-    @Tool(name = "supplementKnowledge", description = "用户没听懂、需要用你的知识写一段说明时调用。不要把说明说成用户自己的经历。普通追问不要调用。")
+    @Tool(name = "supplementKnowledge", description = "用户问概念或原理、要方法建议、描述还没做的计划并问做法、或问假设情境该怎么办，需要用你的知识写一段说明时调用。不要把说明说成用户自己的经历，也不要把你的建议写成他已经做过的事。正在采访的经历不要调用。")
     public String supplementKnowledge(
             @ToolParam(description = "知识标题") String title,
             @ToolParam(description = "领域，例如 Redis") String domain,
