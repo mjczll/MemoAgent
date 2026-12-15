@@ -244,7 +244,7 @@
 
     <ModalDialog v-model="confirmDelete" title="删除这篇日记？" width="460px">
       <p class="small" style="margin: 0">
-        将删除《{{ diary.title }}》，同时移除由它提炼出的经验卡，以及仅被这篇日记经验卡引用的知识（被其它日记共享的知识会保留）。该操作不可撤销。
+        将删除《{{ diary.title }}》，同时移除由它提炼出的经验卡；相关知识会保留在知识库中（仅解除与这篇日记的关联）。该操作不可撤销。
       </p>
       <template #foot>
         <div class="row" style="justify-content: flex-end; width: 100%">

@@ -79,8 +79,6 @@ public class DiaryServiceImpl implements DiaryService {
     private final ExperienceTagMapper experienceTagMapper;
     private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeMapper knowledgeMapper;
-    private final KnowledgeTagMapper knowledgeTagMapper;
-    private final KnowledgeRelatedMapper knowledgeRelatedMapper;
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -230,33 +228,9 @@ public class DiaryServiceImpl implements DiaryService {
                 Wrappers.<Experience>lambdaQuery().eq(Experience::getDiaryId, id));
         List<Long> experienceIds = experiences.stream().map(Experience::getId).toList();
 
-        // 经验卡挂载的知识：只被本日记经验卡引用（独享）的随日记一并删除；
-        // 被其它日记经验卡共享的知识保留，只清掉指向被删经验的关联行
-        Set<Long> linkedKnowledgeIds = new HashSet<>();
-        if (!experienceIds.isEmpty()) {
-            for (ExperienceKnowledge link : experienceKnowledgeMapper.selectList(Wrappers.<ExperienceKnowledge>lambdaQuery()
-                    .in(ExperienceKnowledge::getExperienceId, experienceIds))) {
-                linkedKnowledgeIds.add(link.getKnowledgeId());
-            }
-        }
-        for (Long knowledgeId : linkedKnowledgeIds) {
-            Long otherRefs = experienceKnowledgeMapper.selectCount(Wrappers.<ExperienceKnowledge>lambdaQuery()
-                    .eq(ExperienceKnowledge::getKnowledgeId, knowledgeId)
-                    .notIn(ExperienceKnowledge::getExperienceId, experienceIds));
-            if (otherRefs > 0) {
-                continue;
-            }
-            knowledgeTagMapper.delete(Wrappers.<KnowledgeTag>lambdaQuery().eq(KnowledgeTag::getKnowledgeId, knowledgeId));
-            knowledgeRelatedMapper.delete(Wrappers.<KnowledgeRelated>lambdaQuery()
-                    .eq(KnowledgeRelated::getKnowledgeId, knowledgeId)
-                    .or().eq(KnowledgeRelated::getRelatedId, knowledgeId));
-            experienceKnowledgeMapper.delete(Wrappers.<ExperienceKnowledge>lambdaQuery()
-                    .eq(ExperienceKnowledge::getKnowledgeId, knowledgeId));
-            diaryKnowledgeMapper.delete(Wrappers.<DiaryKnowledge>lambdaQuery().eq(DiaryKnowledge::getKnowledgeId, knowledgeId));
-            knowledgeMapper.deleteById(knowledgeId);
-            eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.KNOWLEDGE, knowledgeId));
-        }
-
+        // 2026-12-15 起：删日记不再删除任何知识——无论独享还是共享全部保留，
+        // 只解除关联（指向被删经验的 experience_knowledge 行随经验清理，diary_knowledge 行在下方清理）。
+        // 知识的标签与知识间关联原样保留；失去全部经验/日记引用后自然成为「独立知识」，可在知识库单独编辑/删除。
         for (Experience experience : experiences) {
             experienceTagMapper.delete(Wrappers.<ExperienceTag>lambdaQuery().eq(ExperienceTag::getExperienceId, experience.getId()));
             experienceKnowledgeMapper.delete(Wrappers.<ExperienceKnowledge>lambdaQuery()

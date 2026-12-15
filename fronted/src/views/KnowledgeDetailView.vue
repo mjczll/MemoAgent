@@ -20,7 +20,7 @@
           <button
             class="btn sm danger"
             :disabled="removing || sources.length > 0"
-            :title="sources.length ? '这条知识挂在经验卡上，随来源日记管理' : ''"
+            :title="sources.length ? '挂在经验卡上：先删除来源日记解除关联，才可单独删除' : ''"
             @click="confirmDelete = true"
           >
             删除
