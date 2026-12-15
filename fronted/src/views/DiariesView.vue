@@ -146,7 +146,6 @@ const originOptions = [
   { value: "all", label: "全部来源" },
   { value: "manual", label: "用户编写" },
   { value: "interview", label: "采访生成" },
-  { value: "review", label: "复盘" },
 ];
 
 const sortOptions = [

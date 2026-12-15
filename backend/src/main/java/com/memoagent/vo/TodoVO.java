@@ -13,9 +13,6 @@ public class TodoVO {
 
     private String description;
 
-    /** 周回顾待办的计划触发时间（ISO），仅 weekly-review 有值 */
-    private String scheduledAt;
-
     /** 关联数量：weekly-review = 本周新增日记数；drafts = 待确认草稿数 */
     private Long count;
 }

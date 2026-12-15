@@ -233,8 +233,6 @@ CREATE TABLE IF NOT EXISTS profile (
     user_id      BIGINT       NOT NULL COMMENT '用户 id（当前单用户固定 1）',
     display_name VARCHAR(64)  NOT NULL DEFAULT '未命名' COMMENT '昵称',
     signature    VARCHAR(200) NOT NULL DEFAULT '' COMMENT '一句话签名',
-    review_day   TINYINT      NOT NULL DEFAULT 0 COMMENT '每周回顾触发日：0=周日 1=周一 ... 6=周六',
-    review_time  VARCHAR(8)   NOT NULL DEFAULT '21:30' COMMENT '每周回顾触发时间 HH:mm',
     auto_extract TINYINT      NOT NULL DEFAULT 1 COMMENT '采访整理后自动结构化提炼（问题/原因/方案/经验）',
     weekly_review TINYINT     NOT NULL DEFAULT 1 COMMENT '每周生成一次回顾（到点进待办，不自动生成）',
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,

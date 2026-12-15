@@ -10,12 +10,6 @@ public class ProfileVO {
 
     private String signature;
 
-    /** 每周回顾触发日：0=周日 1=周一 ... 6=周六 */
-    private Integer reviewDay;
-
-    /** 每周回顾触发时间 HH:mm */
-    private String reviewTime;
-
     private Boolean autoExtract;
 
     private Boolean weeklyReview;

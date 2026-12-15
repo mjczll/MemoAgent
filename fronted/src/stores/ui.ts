@@ -13,10 +13,7 @@ export type { ProfileSettings } from "@/types";
 const DEFAULT_PROFILE: ProfileSettings = {
   displayName: "阿七",
   signature: "把每一次踩坑都变成可复用的经验",
-  reviewDay: 0,
-  reviewTime: "21:30",
   autoExtract: true,
-  weeklyReview: true,
 };
 
 /** 全局 UI 状态：主题（强制深色雪夜）、侧栏折叠、Toast、个人设置 */
@@ -61,10 +58,7 @@ export const useUiStore = defineStore("ui", {
         this.profile = {
           displayName: remote.displayName || this.profile.displayName,
           signature: remote.signature ?? this.profile.signature,
-          reviewDay: typeof remote.reviewDay === "number" ? remote.reviewDay : this.profile.reviewDay,
-          reviewTime: remote.reviewTime || this.profile.reviewTime,
           autoExtract: remote.autoExtract,
-          weeklyReview: remote.weeklyReview,
         };
         localStorage.setItem(PROFILE_KEY, JSON.stringify(this.profile));
       } catch {

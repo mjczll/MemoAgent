@@ -64,7 +64,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 
 import java.io.IOException;
-import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -656,45 +655,6 @@ public class ConversationServiceImpl implements ConversationService {
         touch(conversation);
         todoStreamService.notifyAfterCommit();
         return result;
-    }
-
-    @Override
-    public Long generateWeeklyReview() {
-        // 与 draft 同理：草稿模型调用在中间，写库只有末尾几条独立语句，不进事务。
-        // notifyAfterCommit 在无事务时走「立即广播」分支，行为正确。
-        if (!conversationModel.available()) {
-            throw BusinessException.badRequest("请先配置模型，再生成回顾");
-        }
-        Long userId = CurrentUser.id();
-        LocalDate today = LocalDate.now();
-        LocalDate weekStart = today.with(DayOfWeek.MONDAY);
-        // 幂等守卫：本周已存在自动生成的周回顾会话则拒绝重复生成
-        Long exists = conversationMapper.selectCount(Wrappers.<Conversation>lambdaQuery()
-                .eq(Conversation::getUserId, userId)
-                .likeRight(Conversation::getTitle, TodoServiceImpl.AUTO_REVIEW_TITLE_PREFIX)
-                .ge(Conversation::getCreatedAt, weekStart.atStartOfDay()));
-        if (exists != null && exists > 0) {
-            throw BusinessException.badRequest("本周回顾已生成，请到草稿中心确认");
-        }
-        AssetQueryTools.Listing listing = assetQueryTools.listing(weekStart.toString(), today.toString(), null, null);
-        if (listing.rows().isEmpty()) {
-            throw BusinessException.badRequest("本周还没有新记录，暂时无需回顾");
-        }
-        String prompt = reviewPrompt(listing.text());
-        DraftReply reply = conversationModel.draftReview(prompt);
-        StoredDraft draft = DraftSanitizer.sanitizeReview(reply, listing.text());
-
-        Conversation conversation = new Conversation();
-        conversation.setUserId(userId);
-        conversation.setTitle(TodoServiceImpl.AUTO_REVIEW_TITLE_PREFIX + " · " + weekStart + " ~ " + today);
-        conversation.setStatus(DRAFTED);
-        conversationMapper.insert(conversation);
-        // 回位素材以 review 消息留档，点开会话可见生成依据
-        insertMessage(conversation.getId(), ASSISTANT, TurnSanitizer.REVIEW, listing.text(), null);
-        conversation.setDraftJson(writeJson(draft));
-        touch(conversation);
-        todoStreamService.notifyAfterCommit();
-        return conversation.getId();
     }
 
     private ConversationDetailVO sendText(Long id, String text) {

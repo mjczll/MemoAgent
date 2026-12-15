@@ -44,15 +44,6 @@
                 {{ item.description }}
                 <template v-if="item.scheduledAt">，{{ formatTime(item.scheduledAt) }}</template>
               </span>
-              <span v-if="item.type === 'weekly-review'" class="todo-action-row">
-                <button
-                  class="todo-action"
-                  :disabled="generating"
-                  @click.stop="generateReview"
-                >
-                  {{ generating ? "正在生成…" : "生成本周回顾草稿" }}
-                </button>
-              </span>
               <span v-if="item.type === 'reindex-failed'" class="todo-action-row">
                 <button
                   class="todo-action"
@@ -76,7 +67,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { fetchTodos, subscribeTodos } from "@/api/todos";
-import { generateWeeklyReview, listConversations } from "@/api/conversation";
+import { listConversations } from "@/api/conversation";
 import { reindexVector } from "@/api/vector";
 import { listManualDrafts } from "@/lib/manualDrafts";
 import { relative } from "@/lib/format";
@@ -96,7 +87,6 @@ const loading = ref(false);
 const loadedOnce = ref(false);
 const error = ref("");
 const todos = ref<TodoRow[]>([]);
-const generating = ref(false);
 const reindexing = ref(false);
 
 /** 草稿中心的全部草稿逐条生成待办：AI 对话草稿（后端）+ 手动草稿（localStorage，后端看不到） */
@@ -163,23 +153,6 @@ function openTodo(item: TodoRow) {
   if (!item.target) return;
   open.value = false;
   router.push(item.target);
-}
-
-async function generateReview() {
-  if (generating.value) return;
-  generating.value = true;
-  try {
-    const id = await generateWeeklyReview();
-    ui.toast("本周回顾草稿已生成，请在草稿中心确认");
-    open.value = false;
-    await load(true);
-    router.push(`/diaries/draft/${id}`);
-  } catch (err) {
-    ui.toast(errorMessage(err, "回顾生成失败"), "error");
-    load(true);
-  } finally {
-    generating.value = false;
-  }
 }
 
 async function startReindex() {
@@ -334,11 +307,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   margin-top: 5px;
   background: var(--mute);
-}
-.todo-dot.weekly-review {
-  background: var(--warn);
-}
-.todo-dot.drafts {
+}.todo-dot.drafts {
   background: var(--accent);
 }
 .todo-dot.reindex {

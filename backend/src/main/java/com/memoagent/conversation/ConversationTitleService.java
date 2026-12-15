@@ -6,7 +6,6 @@ import com.memoagent.entity.Conversation;
 import com.memoagent.entity.ConversationMessage;
 import com.memoagent.mapper.ConversationMapper;
 import com.memoagent.mapper.ConversationMessageMapper;
-import com.memoagent.service.impl.TodoServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
@@ -151,11 +150,6 @@ public class ConversationTitleService {
         try {
             Conversation conversation = conversationMapper.selectById(conversationId);
             if (conversation == null) {
-                return;
-            }
-            if (conversation.getTitle() != null
-                    && conversation.getTitle().startsWith(TodoServiceImpl.AUTO_REVIEW_TITLE_PREFIX)) {
-                log.info("会话 #{} 是自动回顾，标题不重新生成", conversationId);
                 return;
             }
             List<ConversationMessage> messages = messageMapper.selectList(

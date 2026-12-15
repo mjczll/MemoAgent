@@ -414,7 +414,6 @@ export function forkConversation(id: number | string, messageId: number): Promis
   });
 }
 
-/** 待办通知触发：生成本周回顾草稿（独立会话，status=drafted），返回会话 id */
 export function generateWeeklyReview(): Promise<number> {
   return request<number>("/api/conversations/review/weekly", { method: "POST" });
 }

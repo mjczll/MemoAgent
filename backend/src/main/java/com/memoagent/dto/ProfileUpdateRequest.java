@@ -10,10 +10,6 @@ public class ProfileUpdateRequest {
 
     private String signature;
 
-    private Integer reviewDay;
-
-    private String reviewTime;
-
     private Boolean autoExtract;
 
     private Boolean weeklyReview;

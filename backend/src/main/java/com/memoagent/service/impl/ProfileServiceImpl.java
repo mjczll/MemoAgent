@@ -17,8 +17,6 @@ import org.springframework.util.StringUtils;
 public class ProfileServiceImpl implements ProfileService {
 
     private static final String DEFAULT_DISPLAY_NAME = "未命名";
-    private static final int DEFAULT_REVIEW_DAY = 0;
-    private static final String DEFAULT_REVIEW_TIME = "21:30";
 
     private final ProfileMapper profileMapper;
 
@@ -48,10 +46,7 @@ public class ProfileServiceImpl implements ProfileService {
         profile.setUserId(userId);
         profile.setDisplayName(DEFAULT_DISPLAY_NAME);
         profile.setSignature("");
-        profile.setReviewDay(DEFAULT_REVIEW_DAY);
-        profile.setReviewTime(DEFAULT_REVIEW_TIME);
         profile.setAutoExtract(true);
-        profile.setWeeklyReview(true);
         profileMapper.insert(profile);
         return profile;
     }
@@ -66,18 +61,8 @@ public class ProfileServiceImpl implements ProfileService {
         if (request.getSignature() != null) {
             profile.setSignature(request.getSignature().trim());
         }
-        if (request.getReviewDay() != null) {
-            int day = Math.max(0, Math.min(request.getReviewDay(), 6));
-            profile.setReviewDay(day);
-        }
-        if (request.getReviewTime() != null) {
-            profile.setReviewTime(request.getReviewTime().trim());
-        }
         if (request.getAutoExtract() != null) {
             profile.setAutoExtract(request.getAutoExtract());
-        }
-        if (request.getWeeklyReview() != null) {
-            profile.setWeeklyReview(request.getWeeklyReview());
         }
     }
 
@@ -85,10 +70,7 @@ public class ProfileServiceImpl implements ProfileService {
         ProfileVO vo = new ProfileVO();
         vo.setDisplayName(profile.getDisplayName());
         vo.setSignature(profile.getSignature());
-        vo.setReviewDay(profile.getReviewDay() == null ? DEFAULT_REVIEW_DAY : profile.getReviewDay());
-        vo.setReviewTime(StringUtils.hasText(profile.getReviewTime()) ? profile.getReviewTime() : DEFAULT_REVIEW_TIME);
         vo.setAutoExtract(Boolean.TRUE.equals(profile.getAutoExtract()));
-        vo.setWeeklyReview(Boolean.TRUE.equals(profile.getWeeklyReview()));
         return vo;
     }
 }

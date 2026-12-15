@@ -226,17 +226,12 @@ export type ThemeName = "dark";
 export interface ProfileSettings {
   displayName: string;
   signature: string;
-  /** 每周回顾触发日：0=周日 1=周一 ... 6=周六 */
-  reviewDay: number;
-  /** 每周回顾触发时间 HH:mm */
-  reviewTime: string;
   autoExtract: boolean;
-  weeklyReview: boolean;
 }
 
 /** 待办通知项（查询式动态计算，见 GET /api/todos） */
 export interface TodoItem {
-  type: "weekly-review" | "drafts" | "reindex" | "reindex-failed";
+  type: "drafts" | "reindex" | "reindex-failed";
   title: string;
   description: string;
   scheduledAt?: string;
