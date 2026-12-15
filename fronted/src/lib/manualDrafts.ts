@@ -1,11 +1,11 @@
 /**
- * 手动草稿：写日记弹窗在误关（点蒙层等）时保存的未完成表单。
- * 存 localStorage（与图谱设置同一先例），展示在草稿中心的「手动草稿」分区，
- * 点击可回到写日记页恢复继续填写。与 AI 对话草稿（conversation.status=drafted）无关。
- * 经验 / 知识的手动新建入口已下线（全量经日记沉淀），历史遗留草稿在首次读取时清理。
+ * 手动草稿：写日记 / 新建知识页面离开时选择「保存为草稿」的未完成表单。
+ * 存 localStorage（与图谱设置同一先例），展示在草稿中心的手动草稿分区，
+ * 点击可回到对应编辑页恢复继续填写。与 AI 对话草稿（conversation.status=drafted）无关。
+ * 2026-12-15：知识恢复手动新建入口，草稿类型重新支持 diary / knowledge。
  */
 
-export type ManualDraftType = "diary";
+export type ManualDraftType = "diary" | "knowledge";
 
 export interface ManualDraft {
   id: string;
@@ -36,11 +36,7 @@ function write(drafts: ManualDraft[]) {
 }
 
 export function listManualDrafts(): ManualDraft[] {
-  const drafts = read().sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-  // 历史遗留的经验/知识手动草稿（入口已下线）：读取时顺手清掉，不再展示也不占上限
-  const kept = drafts.filter((d) => d.type === "diary");
-  if (kept.length !== drafts.length) write(kept);
-  return kept;
+  return read().sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
 export function getManualDraft(id: string): ManualDraft | undefined {
@@ -56,7 +52,7 @@ export function saveManualDraft(
   const draft: ManualDraft = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     type,
-    title: title.trim() || "未命名日记",
+    title: title.trim() || (type === "knowledge" ? "未命名知识" : "未命名日记"),
     payload,
     savedAt: new Date().toISOString(),
   };

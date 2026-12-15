@@ -72,6 +72,18 @@ const routes: RouteRecordRaw[] = [
     meta: { title: "知识库", crumb: "知识库" },
   },
   {
+    path: "/knowledge/new",
+    name: "knowledge-new",
+    component: () => import("@/views/KnowledgeEditorView.vue"),
+    meta: { title: "新建知识", crumb: "知识库 / 新建" },
+  },
+  {
+    path: "/knowledge/:id/edit",
+    name: "knowledge-edit",
+    component: () => import("@/views/KnowledgeEditorView.vue"),
+    meta: { title: "编辑知识", crumb: "知识库 / 编辑" },
+  },
+  {
     path: "/knowledge/:id",
     name: "knowledge-detail",
     component: () => import("@/views/KnowledgeDetailView.vue"),

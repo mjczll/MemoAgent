@@ -15,6 +15,17 @@
             <TagRow :tags="item.tags" @pick="searchTag" />
           </div>
         </div>
+        <div class="row">
+          <button class="btn sm" @click="router.push(`/knowledge/${item.id}/edit`)">编辑</button>
+          <button
+            class="btn sm danger"
+            :disabled="removing || sources.length > 0"
+            :title="sources.length ? '这条知识挂在经验卡上，随来源日记管理' : ''"
+            @click="confirmDelete = true"
+          >
+            删除
+          </button>
+        </div>
       </div>
     </div>
 
@@ -85,6 +96,19 @@
       </div>
     </div>
 
+    <ModalDialog v-model="confirmDelete" title="删除这条知识？" width="460px" variant="confirm">
+      <p class="small" style="margin: 0">
+        将删除《{{ item.title }}》。删除后不可恢复。
+      </p>
+      <template #foot>
+        <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
+          <button class="btn sm" @click="confirmDelete = false">取消</button>
+          <button class="btn danger sm" :disabled="removing" @click="removeKnowledge">
+            {{ removing ? "删除中…" : "确认删除" }}
+          </button>
+        </div>
+      </template>
+    </ModalDialog>
   </div>
 
   <EmptyState v-else icon="🕳" title="找不到这条知识" hint="它可能已被删除，回到知识库看看其它条目。">
@@ -93,14 +117,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { errorMessage } from "@/api/http";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
+import ModalDialog from "@/components/base/ModalDialog.vue";
 import TagRow from "@/components/base/TagRow.vue";
 import { relative } from "@/lib/format";
 import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
+import { useUiStore } from "@/stores/ui";
 
 const route = useRoute();
 const router = useRouter();
@@ -136,6 +163,26 @@ watch(
 function searchTag(tag: string) {
   // 点标签 → 去知识列表按该标签筛选（与日记详情页同款交互：列表页以 URL ?tags= 为筛选事实源）
   router.push({ name: "knowledge", query: { tags: tag } });
+}
+
+/* ---- 删除：只允许「独立知识」（不挂在任何经验卡/日记上）；挂在经验上的随来源日记级联管理 ---- */
+const ui = useUiStore();
+const confirmDelete = ref(false);
+const removing = ref(false);
+
+async function removeKnowledge() {
+  if (!item.value || removing.value) return;
+  removing.value = true;
+  try {
+    await library.deleteKnowledge(item.value.id);
+    confirmDelete.value = false;
+    ui.toast("知识已删除");
+    router.push("/knowledge");
+  } catch (error) {
+    ui.toast(errorMessage(error, "删除失败"), "error");
+  } finally {
+    removing.value = false;
+  }
 }
 </script>
 

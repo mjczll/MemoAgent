@@ -53,7 +53,7 @@
         v-if="!loading && !error && !merged.length"
         variant="drafts"
         title="没有待确认的草稿"
-        hint="采访或复盘整理后生成的草稿会出现在这里；写日记时取消或误关也可保存为草稿。"
+        hint="采访或复盘整理后生成的草稿会出现在这里；写日记、新建知识时未保存也可存为草稿。"
       />
     </div>
 
@@ -151,9 +151,9 @@ const merged = computed<DraftRow[]>(() => {
       title: d.title,
       time: `${relative(d.savedAt)}保存`,
       sortKey: d.savedAt,
-      badge: "日记",
+      badge: d.type === "knowledge" ? "知识" : "日记",
       accent: false,
-      source: "来自写日记",
+      source: d.type === "knowledge" ? "来自新建知识" : "来自写日记",
       manualType: d.type,
     }),
   );
@@ -169,9 +169,9 @@ function open(item: DraftRow) {
     router.push(`/diaries/draft/${item.id}`);
     return;
   }
-  // 手动草稿只剩日记一种（经验/知识入口已下线）
+  // 手动草稿：日记回写日记页，知识回新建知识页恢复
   router.push({
-    path: "/diaries/new",
+    path: item.manualType === "knowledge" ? "/knowledge/new" : "/diaries/new",
     query: { restoreDraft: item.id },
   });
 }

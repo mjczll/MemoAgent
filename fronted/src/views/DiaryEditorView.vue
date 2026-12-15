@@ -390,16 +390,28 @@
       <p class="small faint" style="margin: 10px 0 0">点击即添加并默认勾选，保存时建立关联；已出现在相关记录里的日记不会重复出现。</p>
     </ModalDialog>
 
-    <!-- 离开确认：写日记（新建）时改过内容才询问是否存为草稿；编辑已有日记只提示丢失风险 -->
-    <ModalDialog v-if="!isEdit" v-model="showCloseConfirm" title="是否保存为草稿？" variant="confirm" width="420px">
+    <!-- 离开确认：新建改过内容问是否存草稿；编辑已有日记改过内容提示放弃修改（均为页内弹窗，不用浏览器 confirm） -->
+    <ModalDialog
+      v-model="showCloseConfirm"
+      :title="isEdit ? '放弃未保存的修改？' : '是否保存为草稿？'"
+      variant="confirm"
+      width="420px"
+    >
       <p class="small" style="margin: 0">
-        内容还没有保存。可以先保存为草稿（下次打开时继续编辑），也可以不保存直接离开。
+        {{
+          isEdit
+            ? "修改还没有保存，直接离开将丢失这些改动。"
+            : "内容还没有保存。可以先保存为草稿（下次打开时继续编辑），也可以不保存直接离开。"
+        }}
       </p>
       <template #foot>
         <div class="row" style="justify-content: flex-end; width: 100%; gap: 8px">
           <button class="btn sm" @click="showCloseConfirm = false">继续编辑</button>
-          <button class="btn sm" @click="discardDraft">不保存</button>
-          <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
+          <button v-if="isEdit" class="btn danger sm" @click="discardEdit">放弃修改并离开</button>
+          <template v-else>
+            <button class="btn sm" @click="discardDraft">不保存</button>
+            <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
+          </template>
         </div>
       </template>
     </ModalDialog>
@@ -999,8 +1011,9 @@ const restoredDraftId = ref("");
 
 function leaveEditor() {
   if (isEdit.value) {
-    // 编辑已有日记：日记本体已在库里，只提示未保存的修改
-    if (dirty.value && !window.confirm("有未保存的修改，确定离开？")) {
+    // 编辑已有日记：日记本体已在库里，改过内容用页内弹窗确认放弃修改
+    if (dirty.value) {
+      showCloseConfirm.value = true;
       return;
     }
     goBack();
@@ -1011,6 +1024,12 @@ function leaveEditor() {
     showCloseConfirm.value = true;
     return;
   }
+  goBack();
+}
+
+/** 编辑已有日记时放弃修改直接离开 */
+function discardEdit() {
+  showCloseConfirm.value = false;
   goBack();
 }
 

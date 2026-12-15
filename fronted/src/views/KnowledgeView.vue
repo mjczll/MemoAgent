@@ -11,6 +11,9 @@
           }}
         </p>
       </div>
+      <div class="row">
+        <button type="button" class="btn primary sm" @click="router.push('/knowledge/new')">新建知识</button>
+      </div>
     </div>
 
     <FilterBar>

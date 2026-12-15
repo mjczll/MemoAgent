@@ -1014,9 +1014,7 @@ public class ConversationServiceImpl implements ConversationService {
             draft.setDomain(supplement.getDomain());
             draft.setCategory(supplement.getCategory());
             draft.setSummary(supplement.getSummary());
-            String note = "来自对话中的模型补充，在整理草稿页确认后写入。";
-            String content = supplement.getContent() == null ? "" : supplement.getContent();
-            draft.setContent(content.contains(note) ? content : content + "\n\n" + note);
+            draft.setContent(supplement.getContent() == null ? "" : supplement.getContent());
             drafts.add(draft);
         }
         return drafts;

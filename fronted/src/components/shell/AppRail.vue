@@ -112,7 +112,7 @@
     >
       <button type="button" @click="startRename">重命名</button>
       <button type="button" @click="togglePin">{{ menuItem.pinned ? "取消置顶" : "置顶" }}</button>
-      <button type="button" @click="copyConversation">复制</button>
+      <button type="button" @click="copyConversation">分享</button>
       <button type="button" class="danger" @click="askDelete">删除</button>
     </div>
   </Teleport>
@@ -323,7 +323,7 @@ async function copyConversation() {
       .map((message) => `${message.role === "user" ? "我" : "MemoAgent"}：${message.text.trim()}`);
     const text = [`《${detail.title}》`, "", ...lines].join("\n\n");
     await navigator.clipboard.writeText(text);
-    ui.toast("对话已复制");
+    ui.toast("对话内容已复制，可粘贴分享");
   } catch (error) {
     ui.toast(errorMessage(error, "复制失败"), "error");
   }

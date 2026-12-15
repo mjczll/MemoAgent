@@ -167,6 +167,15 @@ public class KnowledgeServiceImpl implements KnowledgeService {
     @Transactional
     public void delete(Long id) {
         requireOwned(id);
+        // 与「知识生命周期由日记级联驱动」一致：挂在经验卡或日记上的知识不允许单独删除，
+        // 只能通过删除来源日记由级联处理（独享的随日记删除、共享的保留）。
+        Long expRefs = experienceKnowledgeMapper.selectCount(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                .eq(ExperienceKnowledge::getKnowledgeId, id));
+        Long diaryRefs = diaryKnowledgeMapper.selectCount(Wrappers.<DiaryKnowledge>lambdaQuery()
+                .eq(DiaryKnowledge::getKnowledgeId, id));
+        if ((expRefs != null && expRefs > 0) || (diaryRefs != null && diaryRefs > 0)) {
+            throw BusinessException.badRequest("这条知识挂在经验卡或日记上，请通过删除来源日记管理");
+        }
         knowledgeTagMapper.delete(Wrappers.<KnowledgeTag>lambdaQuery().eq(KnowledgeTag::getKnowledgeId, id));
         knowledgeRelatedMapper.delete(Wrappers.<KnowledgeRelated>lambdaQuery()
                 .eq(KnowledgeRelated::getKnowledgeId, id)
