@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS conversation (
     -- 对话分支（2026-12-03）：来源对话与分叉点消息，NULL=原生对话
     branch_parent_id BIGINT DEFAULT NULL,
     branch_point_message_id BIGINT DEFAULT NULL,
+    -- 事件边界（2026-12-15）：当前主事件 id（= 该事件首条用户消息的 message id），NULL = 尚未归属
+    current_event_id BIGINT DEFAULT NULL,
     deleted TINYINT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -176,9 +178,13 @@ CREATE TABLE IF NOT EXISTS conversation_message (
     kind VARCHAR(32) NOT NULL,
     text MEDIUMTEXT NOT NULL,
     payload_json MEDIUMTEXT,
+    -- 事件边界（2026-12-15）：消息归属的事件 id（旁支为 NULL）与归属角色 MAIN_EVENT/SIDEBAR/NEW_EVENT/RESUME_EVENT
+    event_id BIGINT DEFAULT NULL,
+    event_role VARCHAR(16) DEFAULT NULL,
     created_at DATETIME NOT NULL,
     PRIMARY KEY (id),
-    KEY idx_conversation_message (conversation_id, id)
+    KEY idx_conversation_message (conversation_id, id),
+    KEY idx_conversation_message_event (conversation_id, event_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS knowledge_related (

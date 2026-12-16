@@ -38,6 +38,18 @@ public class StoredDraft {
 
     private String lesson;
 
+    /** 字段级证据（通过后端验证才保留，对应字段被清空时证据也为空串） */
+    private String problemEvidence;
+    private String causeEvidence;
+    private String solutionEvidence;
+    private String lessonEvidence;
+
+    /** 原因确定性：CONFIRMED / SUSPECTED / UNCERTAIN / REJECTED；cause 为空时也清空 */
+    private String causeCertainty;
+
+    /** 目标事件 id（事件边界）：草稿素材来自该事件的用户原话；null = 历史对话（全量素材） */
+    private Long eventId;
+
     /** 整理时判出的知识候选，用户在草稿页勾选后才写入知识库。 */
     private List<StoredKnowledgeCandidate> knowledgeCandidates = new ArrayList<>();
 }

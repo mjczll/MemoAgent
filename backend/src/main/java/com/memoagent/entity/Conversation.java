@@ -38,6 +38,9 @@ public class Conversation {
     /** 对话分支：分叉点消息在「来源对话」中的 id，来源对话中该消息及之前的内容被复制进本对话 */
     private Long branchPointMessageId;
 
+    /** 事件边界：当前主事件 id（= 该事件首条用户消息的 message id）；null = 尚未归属（历史对话） */
+    private Long currentEventId;
+
     @TableLogic
     private Integer deleted;
 

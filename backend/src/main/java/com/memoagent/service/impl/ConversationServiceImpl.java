@@ -14,6 +14,7 @@ import com.memoagent.conversation.ConversationRecall;
 import com.memoagent.conversation.ConversationTitleService;
 import com.memoagent.conversation.DraftReply;
 import com.memoagent.conversation.DraftSanitizer;
+import com.memoagent.conversation.EventAttribution;
 import com.memoagent.conversation.KnowledgeCandidateSanitizer;
 import com.memoagent.conversation.KnowledgeResponse;
 import com.memoagent.conversation.AssetQueryTools;
@@ -72,7 +73,9 @@ import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -306,8 +309,8 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public SseEmitter stream(Long id, String text) {
         Conversation conversation = requireOpen(id);
-        insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
-        return runTurn(conversation, text);
+        Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
+        return runTurn(conversation, text, userMessageId);
     }
 
     /**
@@ -336,7 +339,7 @@ public class ConversationServiceImpl implements ConversationService {
                     .orElseThrow(() -> BusinessException.badRequest("这条回复前面没有你的提问，无法重新生成"));
         }
         dropAfter(id, lastUser.getId());
-        return runTurn(conversation, lastUser.getText());
+        return runTurn(conversation, lastUser.getText(), lastUser.getId());
     }
 
     @Override
@@ -353,7 +356,7 @@ public class ConversationServiceImpl implements ConversationService {
         messageMapper.updateById(message);
         // 改写历史后，之后的问答全部作废——和多数聊天工具的行为一致
         dropAfter(id, messageId);
-        return runTurn(conversation, text.trim());
+        return runTurn(conversation, text.trim(), messageId);
     }
 
     /** 删掉某条消息之后的所有消息（含助手回复）。消息 id 自增，按 id 比较即可。 */
@@ -387,6 +390,9 @@ public class ConversationServiceImpl implements ConversationService {
         branch.setBranchPointMessageId(point.getId());
         conversationMapper.insert(branch);
 
+        // 事件边界：分支复制消息时事件 id 必须一起重映射（旧事件 id = 旧首条消息 id，
+        // 新分支里同一事件的首条消息有了新 id），否则分支里的归属全部指向原对话的消息。
+        Map<Long, Long> eventIdMap = new HashMap<>();
         for (ConversationMessage message : messages(id)) {
             if (message.getId() > point.getId()) {
                 continue;
@@ -398,7 +404,23 @@ public class ConversationServiceImpl implements ConversationService {
             copy.setText(message.getText());
             copy.setPayloadJson(message.getPayloadJson());
             copy.setCreatedAt(message.getCreatedAt());
+            copy.setEventRole(message.getEventRole());
+            Long oldEventId = message.getEventId();
+            if (oldEventId != null && oldEventId.equals(message.getId())) {
+                // 事件首条消息：先插入拿到新 id，新事件 id = 新 id
+                messageMapper.insert(copy);
+                eventIdMap.put(oldEventId, copy.getId());
+                copy.setEventId(copy.getId());
+                messageMapper.updateById(copy);
+                continue;
+            }
+            copy.setEventId(oldEventId == null ? null : eventIdMap.get(oldEventId));
             messageMapper.insert(copy);
+        }
+        Long sourceCurrent = source.getCurrentEventId();
+        if (sourceCurrent != null && eventIdMap.containsKey(sourceCurrent)) {
+            branch.setCurrentEventId(eventIdMap.get(sourceCurrent));
+            conversationMapper.updateById(branch);
         }
         return detail(branch);
     }
@@ -417,20 +439,23 @@ public class ConversationServiceImpl implements ConversationService {
         final AtomicBoolean clientGone = new AtomicBoolean(false);
         /** false = Redis 不可用未缓冲，一切行为退回「断连即止损」的旧模式 */
         final boolean buffered;
+        /** 本轮用户消息 id（事件归属与「新事件 id = 首条消息 id」都依赖它） */
+        final Long userMessageId;
 
         ActiveTurn(String turnId, Conversation conversation, SseEmitter emitter,
-                   TurnTools tools, List<String> keywords, boolean buffered) {
+                   TurnTools tools, List<String> keywords, boolean buffered, Long userMessageId) {
             this.turnId = turnId;
             this.conversation = conversation;
             this.emitter = emitter;
             this.tools = tools;
             this.keywords = keywords;
             this.buffered = buffered;
+            this.userMessageId = userMessageId;
         }
     }
 
     /** 一轮问答的流式执行：召回、拼提示词、调模型、收尾落库。新发、重生成、改后重发共用。 */
-    private SseEmitter runTurn(Conversation conversation, String text) {
+    private SseEmitter runTurn(Conversation conversation, String text, Long userMessageId) {
         if (DRAFTED.equals(conversation.getStatus())) {
             conversation.setStatus(ACTIVE);
         }
@@ -449,7 +474,7 @@ public class ConversationServiceImpl implements ConversationService {
         // Redis 不可用时 buffered=false：断连退回「止损」旧行为，在线推送不受影响
         boolean buffered = buffer.start(conversation.getId(), turnId);
         SseEmitter emitter = new SseEmitter(300_000L);
-        ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered);
+        ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered, userMessageId);
 
         // 用户主动停止：dispose 订阅 + 半截内容落库。error 回调里的取消异常也会走到这，finished 标志防重入
         Runnable stopAction = () -> {
@@ -547,7 +572,10 @@ public class ConversationServiceImpl implements ConversationService {
         if (isReview(conversation.getId())) {
             return draftReview(conversation);
         }
-        List<String> userLines = userLines(conversation.getId());
+        // 事件边界（2026-12-15）：整理素材只取「目标事件」（当前主事件）的用户原话；
+        // 旁支问答、其他事件的叙述都不进草稿。历史对话无归属字段（currentEventId == null）退化为全量原话。
+        Long targetEventId = conversation.getCurrentEventId();
+        List<String> userLines = eventUserLines(conversation.getId(), targetEventId);
         if (userLines.isEmpty()) {
             throw BusinessException.badRequest("还没有可以整理的内容");
         }
@@ -561,6 +589,7 @@ public class ConversationServiceImpl implements ConversationService {
             throw BusinessException.badRequest("草稿没有生成，请再试一次");
         }
         StoredDraft draft = DraftSanitizer.sanitize(reply, userLines);
+        draft.setEventId(targetEventId);
         draft.setKnowledgeCandidates(storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
@@ -659,11 +688,17 @@ public class ConversationServiceImpl implements ConversationService {
 
     private ConversationDetailVO sendText(Long id, String text) {
         Conversation conversation = requireOpen(id);
-        insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
+        Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
         List<RecallHit> hits = conversationRecall.find(text);
         TurnSanitizer.SanitizedTurn turn = produceTurn(conversation.getId(), text, hits);
+        EventAttribution.Result attribution = resolveAttribution(conversation, null, turn.kind(), userMessageId);
+        applyAttribution(conversation, userMessageId, attribution);
+        // produceTurn 里已按全量用户话算过一次准入；这里按归属事件收窄（模型调用与否沿用原判定结果）
+        boolean modelReady = turn.payload().isReady();
+        turn.payload().setReady(OrganizeReady.allow(turn.kind(), modelReady,
+                eventUserTexts(conversation.getId(), attribution.eventId())));
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
-                StreamTextCleaner.clean(turn.text()), turn.payload());
+                StreamTextCleaner.clean(turn.text()), turn.payload(), attribution.eventId(), attribution.role());
         if (DRAFTED.equals(conversation.getStatus())) {
             conversation.setStatus(ACTIVE);
         }
@@ -693,7 +728,10 @@ public class ConversationServiceImpl implements ConversationService {
         try {
             String text = StreamTextCleaner.clean(turn.visible.toString().strip());
             if (stopped && !StringUtils.hasText(text)) {
-                // 半个字都没生成：没有可落库的内容，直接终局
+                // 半个字都没生成：没有可落库的内容；用户消息仍按默认规则落事件归属，直接终局
+                EventAttribution.Result fallback = resolveAttribution(conversation, turn.tools, TurnSanitizer.INTERVIEW, turn.userMessageId);
+                applyAttribution(conversation, turn.userMessageId, fallback);
+                touch(conversation);
                 completeQuietly(emitter);
                 return;
             }
@@ -715,10 +753,15 @@ public class ConversationServiceImpl implements ConversationService {
                 }
             }
             boolean offered = turn.tools.offeredOrganize() || OrganizeReady.spokenOffer(text);
+            // 事件边界（2026-12-15）：消息归属落库 → 整理准入只按「目标事件」的用户原话统计
+            // （旁支/其他事件的内容不能把当前事件凑进整理条件）
+            EventAttribution.Result attribution = resolveAttribution(conversation, turn.tools, kind, turn.userMessageId);
+            applyAttribution(conversation, turn.userMessageId, attribution);
             if (!stopped) {
-                payload.setReady(OrganizeReady.allow(kind, !failed && offered, userTexts(conversation.getId())));
+                payload.setReady(OrganizeReady.allow(kind, !failed && offered,
+                        eventUserTexts(conversation.getId(), attribution.eventId())));
             }
-            insertMessage(conversation.getId(), ASSISTANT, kind, text, payload);
+            insertMessage(conversation.getId(), ASSISTANT, kind, text, payload, attribution.eventId(), attribution.role());
             touch(conversation);
             offerTitle(conversation);
             if (!turn.clientGone.get()) {
@@ -1099,6 +1142,7 @@ public class ConversationServiceImpl implements ConversationService {
         prompt.append("[系统备注，不要复述给用户] 今天的日期：")
                 .append(LocalDate.now())
                 .append("（只用于换算「这个月」「最近两周」这类时间区间）\n");
+        appendEventContext(prompt, conversationId);
         prompt.append("已有对话：\n");
         for (int index = 0; index < history.size(); index += 1) {
             if (index == currentIndex) {
@@ -1129,6 +1173,38 @@ public class ConversationServiceImpl implements ConversationService {
         }
         appendDomainReuse(prompt);
         return prompt.toString();
+    }
+
+    /**
+     * 事件归属系统备注：当前主事件 + 已有事件清单（编号=事件 id，供 bindEvent(RESUME/整理指定) 引用）。
+     * 没有任何归属数据（首轮或历史对话）时不输出，避免模型臆造编号。
+     */
+    private void appendEventContext(StringBuilder prompt, Long conversationId) {
+        Map<Long, String> topics = EventAttribution.eventTopics(messages(conversationId));
+        if (topics.isEmpty()) {
+            return;
+        }
+        Conversation conversation = conversationMapper.selectById(conversationId);
+        Long current = conversation == null ? null : conversation.getCurrentEventId();
+        prompt.append("[系统备注，不要复述给用户] 事件归属：");
+        if (current != null && topics.containsKey(current)) {
+            prompt.append("当前主事件 #").append(current).append("「").append(topics.get(current)).append("」；");
+        } else {
+            prompt.append("当前还没有主事件；");
+        }
+        prompt.append("已有事件：");
+        int count = 0;
+        for (Map.Entry<Long, String> entry : topics.entrySet()) {
+            if (count > 0) {
+                prompt.append("；");
+            }
+            prompt.append("#").append(entry.getKey()).append("「").append(entry.getValue()).append("」");
+            count += 1;
+            if (count >= 8) {
+                break;
+            }
+        }
+        prompt.append("。用户开启一段新的独立经历时调用 bindEvent(action=NEW)；回到已有事件时调用 bindEvent(action=RESUME, eventId=该事件编号)；用户这句是临时旁支（概念/方法咨询，不该并进任何事件）时调用 bindEvent(action=SIDEBAR)；继续当前主事件不用调用。\n");
     }
 
     /**
@@ -1225,14 +1301,69 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    private void insertMessage(Long conversationId, String role, String kind, String text, MessagePayload payload) {
+    private Long insertMessage(Long conversationId, String role, String kind, String text, MessagePayload payload) {
+        return insertMessage(conversationId, role, kind, text, payload, null, null);
+    }
+
+    private Long insertMessage(Long conversationId, String role, String kind, String text,
+                               MessagePayload payload, Long eventId, String eventRole) {
         ConversationMessage message = new ConversationMessage();
         message.setConversationId(conversationId);
         message.setRole(role);
         message.setKind(kind);
         message.setText(text);
         message.setPayloadJson(payload == null ? null : writeJson(payload));
+        message.setEventId(eventId);
+        message.setEventRole(eventRole);
         messageMapper.insert(message);
+        return message.getId();
+    }
+
+    /** 事件归属判定（模型 bindEvent 语义标注优先，路由兜底；RESUME 目标由后端验证存在性）。 */
+    private EventAttribution.Result resolveAttribution(Conversation conversation, TurnTools tools, String kind, Long userMessageId) {
+        Set<Long> existing = EventAttribution.existingEventIds(messages(conversation.getId()));
+        return EventAttribution.resolve(
+                tools == null ? null : tools.eventAction(),
+                tools == null ? null : tools.eventTargetId(),
+                kind,
+                conversation.getCurrentEventId(),
+                userMessageId,
+                existing);
+    }
+
+    /** 把归属写到用户消息，并在非旁支时推进会话的当前主事件。 */
+    private void applyAttribution(Conversation conversation, Long userMessageId, EventAttribution.Result attribution) {
+        if (userMessageId != null) {
+            ConversationMessage patch = new ConversationMessage();
+            patch.setId(userMessageId);
+            patch.setEventId(attribution.eventId());
+            patch.setEventRole(attribution.role());
+            messageMapper.updateById(patch);
+        }
+        if (!attribution.sidebar() && attribution.eventId() != null
+                && !Objects.equals(conversation.getCurrentEventId(), attribution.eventId())) {
+            conversation.setCurrentEventId(attribution.eventId());
+        }
+    }
+
+    /** 目标事件的用户原话（前提：用户消息已归属）；eventId 为 null（历史对话无归属）退化为全量。 */
+    private List<String> eventUserTexts(Long conversationId, Long eventId) {
+        if (eventId == null) {
+            return userTexts(conversationId);
+        }
+        return EventAttribution.eventUserLines(messages(conversationId), eventId);
+    }
+
+    /** 草稿素材：目标事件的用户原话（含空白行过滤）；eventId 为 null 时退化为全部用户原话。 */
+    private List<String> eventUserLines(Long conversationId, Long eventId) {
+        List<String> lines = eventUserTexts(conversationId, eventId);
+        List<String> result = new ArrayList<>();
+        for (String line : lines) {
+            if (StringUtils.hasText(line)) {
+                result.add(line);
+            }
+        }
+        return result;
     }
 
     private Conversation requireOpen(Long id) {

@@ -26,6 +26,12 @@ public class ConversationMessage {
 
     private String payloadJson;
 
+    /** 事件边界：归属的事件 id（= 该事件首条用户消息的 message id）；旁支为 null */
+    private Long eventId;
+
+    /** 事件归属角色：MAIN_EVENT / SIDEBAR / NEW_EVENT / RESUME_EVENT（历史消息为 null） */
+    private String eventRole;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 }
