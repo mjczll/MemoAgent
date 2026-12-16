@@ -1295,7 +1295,7 @@ public class ConversationServiceImpl implements ConversationService {
             }
             prompt.append("。用户开启一段新的独立经历时调用 bindEvent(action=NEW)；回到已有事件时调用 bindEvent(action=RESUME, eventId=该事件编号)；临时旁支（概念/方法咨询）调用 bindEvent(action=SIDEBAR)；继续当前主事件不用调用。\n");
         }
-        prompt.append("[系统备注，不要复述给用户] 如果用户最新一句同时讲了多件独立经历，或一句话里夹着旁支，必须用 bindEvent 的 segments 参数把整句切成连续、不重叠、完整覆盖全文的片段（start/end 为从 0 开始的字符偏移、含首不含尾，text 为原样连续子串，role=MAIN/NEW/RESUME/SIDEBAR，RESUME 带 eventId）；单事件消息用 action 即可。\n");
+        prompt.append("[系统备注，不要复述给用户] 如果用户最新一句同时讲了多件独立经历，或一句话里夹着旁支，必须用 bindEvent 的 segments 参数把整句切开：每项只写 text（该件事对应的原文连续片段，可跳过连接词标点）和 role（MAIN/NEW/RESUME/SIDEBAR，RESUME 带 eventId），按原句顺序互不重叠，不用写 start/end；即使多件事写在同一句话里用顿号/逗号列举也要分别摘出；单事件消息用 action 即可。\n");
         // 上一条用户消息若还处于待确认（上次切分未通过校验），本轮提醒模型重新标注或澄清
         ConversationMessage lastUser = null;
         for (ConversationMessage message : history) {
@@ -1562,6 +1562,11 @@ public class ConversationServiceImpl implements ConversationService {
             return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);
         }
         if (TurnSanitizer.SUPPLEMENT.equals(kind) || TurnSanitizer.RECALL.equals(kind) || TurnSanitizer.REVIEW.equals(kind)) {
+            // 用户明确总结自己的经验教训（「以后遇到这类问题，我应该…」）是用户事实/收获，
+            // 不是 AI 解释或旁支：即使模型路由成解释，也要归入事件（否则 lesson 既进不了素材也做不了草稿）
+            if (!DraftSanitizer.explicitLessonLine(List.of(text)).isBlank()) {
+                return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);
+            }
             return new EventAttribution.Span(0, length, EventAttribution.ROLE_SIDEBAR, null, text);
         }
         return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);

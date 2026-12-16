@@ -79,7 +79,19 @@ public final class DraftSanitizer {
         String[] problem = verified(source.getProblem(), source.getProblemEvidence(), lines, MIN_PROBLEM_EVIDENCE);
         String[] cause = verified(source.getCause(), source.getCauseEvidence(), lines, MIN_EVIDENCE_CHARS);
         String[] solution = verified(source.getSolution(), source.getSolutionEvidence(), lines, MIN_EVIDENCE_CHARS);
+        // 未来计划不算实际解决尝试（确定性兜底，FACT-004）：solution/证据只有准备/打算/计划类表述且无已执行标记时清空
+        if (!solution[0].isBlank() && looksLikeFuturePlan(solution[0], solution[1])) {
+            solution = new String[]{"", ""};
+        }
         String[] lesson = verified(source.getLesson(), source.getLessonEvidence(), lines, MIN_EVIDENCE_CHARS);
+        // 用户明确总结的经验被模型漏抽时的确定性兜底（FACT-006）：原话是「以后遇到…应该/这类问题最好…」时，
+        // 原样把该句作为 lesson + 证据（只引用用户自己的话，不补写任何内容）
+        if (lesson[0].isBlank()) {
+            ExplicitLesson explicit = explicitLesson(lines);
+            if (explicit != null) {
+                lesson = new String[]{omitCommands(explicit.lessonText()), explicit.evidence()};
+            }
+        }
         draft.setProblem(problem[0]);
         draft.setProblemEvidence(problem[1]);
         draft.setCause(cause[0]);
@@ -100,9 +112,18 @@ public final class DraftSanitizer {
         //（用户只是怀疑 / 已排除同样是有价值的确定性信息，FACT-002）。
         boolean certProvided = source.getCauseCertainty() != null && !source.getCauseCertainty().isBlank();
         String certainty = normalizeCertainty(source.getCauseCertainty());
+        boolean causeFieldBlank = source.getCause() == null || source.getCause().isBlank();
         boolean causeKept = !draft.getCause().isBlank();
         if (!causeKept) {
-            draft.setCauseCertainty(certProvided && !CONFIRMED.equals(certainty) ? certainty : "");
+            if (certProvided && !CONFIRMED.equals(certainty)) {
+                draft.setCauseCertainty(certainty);
+            } else if (causeFieldBlank) {
+                // 模型漏填确定性时的语义兜底（FACT-002）：用户原话明确说「怀疑/不确定/已排除」时
+                // 保留对应确定性状态；没有这些线索时留空（不默认 CONFIRMED）
+                draft.setCauseCertainty(inferCertaintyFromLines(lines));
+            } else {
+                draft.setCauseCertainty("");
+            }
         } else if (!CONFIRMED.equals(certainty)) {
             draft.setCause("");
             draft.setCauseEvidence("");
@@ -111,6 +132,11 @@ public final class DraftSanitizer {
             draft.setCauseCertainty(CONFIRMED);
         }
 
+        // 用户明确总结出的经验句本身构成一条可记录的经历：只要 lesson 校验通过（或命中明确经验句式兜底），
+        // 即使模型把 incident 判成 false（只有经验句、没有事件经过），也保留草稿而不是清空
+        if (!lesson[0].isBlank() && !draft.isIncident()) {
+            draft.setIncident(true);
+        }
         if (!draft.isIncident()) {
             draft.setContent("");
             draft.setContentClaims(new ArrayList<>());
@@ -229,6 +255,112 @@ public final class DraftSanitizer {
             builder.append(text);
         }
         return builder.toString();
+    }
+
+    /** 未来计划识别：含准备/打算/计划/想要，且没有任何「已执行/已完成」标记。 */
+    static boolean looksLikeFuturePlan(String value, String evidence) {
+        String text = (value == null ? "" : value) + "|" + (evidence == null ? "" : evidence);
+        boolean plan = false;
+        for (String marker : new String[]{"准备", "打算", "计划", "想要"}) {
+            if (text.contains(marker)) {
+                plan = true;
+                break;
+            }
+        }
+        if (!plan) {
+            return false;
+        }
+        for (String marker : new String[]{"已经", "后来", "试过", "试了", "做了", "用了", "改了", "调了", "调大了", "加了", "删了",
+                "上了线", "执行了", "部署了", "配置了", "处理了", "解决了", "恢复了", "改善了", "调整了", "但是", "结果"}) {
+            if (text.contains(marker)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 明确经验总结句的兜底结果：lesson 可能是跨片段拼接的完整用户原句，evidence 为其中一条可独立溯源的片段。 */
+    public record ExplicitLesson(String lessonText, String evidence) {
+    }
+
+    /** 从目标事件用户原话里找「明确的经验总结句」（只识别强句式，宁缺勿滥）。 */
+    public static String explicitLessonLine(List<String> lines) {
+        ExplicitLesson found = explicitLesson(lines);
+        return found == null ? "" : found.lessonText();
+    }
+
+    /**
+     * 明确经验总结句识别：先逐行判断；若模型把一句话切成多个片段（同一事件多个片段按顺序给出），
+     * 再把片段拼接后判断，evidence 取含建议动词的那一片段（保证证据落在单条用户原话片段内）。
+     */
+    public static ExplicitLesson explicitLesson(List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return null;
+        }
+        for (String line : lines) {
+            if (line != null && isExplicitLessonSentence(line.strip())) {
+                return new ExplicitLesson(line.strip(), line.strip());
+            }
+        }
+        // 跨片段还原同一句经验总结（片段按顺序拼接，不强求标点）
+        StringBuilder joined = new StringBuilder();
+        for (String line : lines) {
+            if (line != null && !line.isBlank()) {
+                joined.append(line.strip());
+            }
+        }
+        String combined = joined.toString();
+        if (combined.isBlank() || !isExplicitLessonSentence(combined)) {
+            return null;
+        }
+        String evidence = "";
+        for (String line : lines) {
+            if (line != null && (line.contains("应该") || line.contains("最好") || line.contains("先") || line.contains("要")
+                    || line.contains("不能") || line.contains("别") || line.contains("需要"))) {
+                evidence = line.strip();
+                break;
+            }
+        }
+        if (evidence.isBlank()) {
+            for (String line : lines) {
+                if (line != null && !line.isBlank()) {
+                    evidence = line.strip();
+                    break;
+                }
+            }
+        }
+        return evidence.isBlank() ? null : new ExplicitLesson(combined, evidence);
+    }
+
+    private static boolean isExplicitLessonSentence(String line) {
+        boolean future = line.contains("以后遇到") || line.contains("以后碰到") || line.contains("以后类似")
+                || line.contains("下次遇到") || line.contains("下次再遇到") || line.contains("以后再遇到");
+        boolean generic = line.contains("这类问题") || line.contains("类似问题") || line.contains("这类情况");
+        boolean advice = line.contains("应该") || line.contains("最好") || line.contains("先") || line.contains("不能")
+                || line.contains("要") || line.contains("别") || line.contains("需要");
+        return (future && advice) || (generic && (line.contains("应该") || line.contains("最好") || line.contains("先")));
+    }
+
+    /**
+     * 从目标事件用户原话推断「原因确定性」语义（仅用于模型漏填 causeCertainty 且 cause 为空时，
+     * 不做正向推断、只识别用户明说的怀疑/排除表述；无相关词返回空串）。
+     */
+    static String inferCertaintyFromLines(List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return "";
+        }
+        String joined = String.join("\n", lines);
+        for (String marker : new String[]{"排除了", "已经排除", "排除这种可能", "不是这个原因"}) {
+            if (joined.contains(marker)) {
+                return "REJECTED";
+            }
+        }
+        for (String marker : new String[]{"怀疑", "猜测", "猜是", "可能", "也许", "大概", "没证据", "还没有证据", "不确定"}) {
+            if (joined.contains(marker)) {
+                return "SUSPECTED";
+            }
+        }
+        return "";
     }
 
     /** 结果确定性归一 + 证据校验：非 UNKNOWN 需要可溯源的结果证据，否则回退 UNKNOWN。 */

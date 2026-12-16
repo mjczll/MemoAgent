@@ -144,16 +144,23 @@ public final class EventAttribution {
             Integer start = spec.getStart();
             Integer end = spec.getEnd();
             if (start == null || end == null) {
-                return SegmentValidation.bad("片段缺少 start/end");
+                // 简化契约：模型只给片段原文 + role 时，按顺序在原文里定位（允许跳过连接词/标点，
+                // 未归属的空隙不属于任何事件、不进素材）；后端推导并保存精确 startOffset/endOffset
+                if (spec.getText() == null || spec.getText().isEmpty()) {
+                    return SegmentValidation.bad("片段缺少原文");
+                }
+                int located = messageText.indexOf(spec.getText(), cursor);
+                if (located < 0) {
+                    return SegmentValidation.bad("片段原文无法按顺序定位：" + spec.getText());
+                }
+                start = located;
+                end = located + spec.getText().length();
             }
             if (start < 0 || end > length || start >= end) {
                 return SegmentValidation.bad("片段偏移越界或为空：" + start + "-" + end);
             }
             if (start < cursor) {
                 return SegmentValidation.bad("片段重叠：" + start);
-            }
-            if (start > cursor) {
-                return SegmentValidation.bad("片段未覆盖整条消息（存在空隙）：" + cursor + "-" + start);
             }
             String actual = messageText.substring(start, end);
             if (spec.getText() == null || !actual.equals(spec.getText())) {
@@ -172,9 +179,6 @@ public final class EventAttribution {
             }
             spans.add(new Span(start, end, role, eventId, actual));
             cursor = end;
-        }
-        if (cursor != length) {
-            return SegmentValidation.bad("片段未覆盖整条消息末尾");
         }
         return SegmentValidation.ok(spans);
     }

@@ -141,11 +141,11 @@ public class TurnTools {
         }
     }
 
-    @Tool(name = "bindEvent", description = "标注用户这一句的事件归属。整条消息只讲一段经历时用 action：NEW 开启新的独立经历 / RESUME 回到已有事件（eventId 填系统备注里的事件编号）/ SIDEBAR 临时旁支（概念、方法、未来计划咨询，不该并进任何事件）；继续当前主事件、普通追问不用调用。若用户这一句同时讲了多件独立经历或一句话里夹着旁支，必须用 segments 把整条消息切成连续、不重叠、完整覆盖全文的片段，每段给出 start/end（从 0 开始的字符偏移，含首不含尾）、text（原样连续子串）、role（MAIN/NEW/RESUME/SIDEBAR，RESUME 需带 eventId）；事实片段只能来自用户原话。用户只是认可你上一条解释（听起来不错、这个方案不错等）而没说自己实际做了什么时，标 SIDEBAR。切分没把握时不要硬切。")
+    @Tool(name = "bindEvent", description = "标注用户这一句的事件归属。普通情况用 action：NEW=用户开启一段新的独立经历；RESUME=回到已有事件（eventId 填系统备注里的事件编号）；SIDEBAR=临时旁支（概念/方法/未来计划咨询，不并入任何事件）；继续当前主事件不用调用。多事件/旁支混在一句时必须用 segments：按原文顺序把整句切成首尾相接、不重叠、完整覆盖全文的片段，每项只需 {\"text\":\"原文连续片段\",\"role\":\"MAIN|NEW|RESUME|SIDEBAR\"}（RESUME 加 eventId；start/end 不用填，后端自动定位）。用户只是认可上一条解释（听起来不错、我懂了等）而没说实际做了什么时用 action=SIDEBAR。切分没把握不要乱切。")
     public String bindEvent(
             @ToolParam(description = "整条消息归属动作：NEW / RESUME / SIDEBAR / MAIN；使用 segments 时不需要", required = false) String action,
             @ToolParam(description = "RESUME 时的目标事件 id（取自系统备注里已有事件的编号）；其余动作不需要", required = false) Long eventId,
-            @ToolParam(description = "多事件/旁支片段切分：连续不重叠完整覆盖整条消息的片段列表", required = false) List<SegmentParam> segments) {
+            @ToolParam(description = "多事件/旁支片段切分：按顺序首尾相接覆盖整句的片段列表，每项 text+role（RESUME 加 eventId），start/end 可省略", required = false) List<SegmentParam> segments) {
         if (segments != null && !segments.isEmpty()) {
             segmentationAttempted = true;
             if (messageText == null || messageText.isEmpty()) {
@@ -183,12 +183,12 @@ public class TurnTools {
         return "已记下事件归属。";
     }
 
-    @Tool(name = "offerOrganize", description = "触发条件：用户讲了一件具体的问题或经历，并至少明确表达了其中一项——导致问题的明确原因（有因果依据）、为解决问题所做的尝试或办法（失败的也算）、或明确的经验收获，三类占其一即可；或用户明确说帮我整理、就这些、保存。满足准入且剩下的缺失不会实质影响记录准确性时必须调用以结束采访，不要为补齐字段继续追问，也不要复述用户原话。必须提交结构化准入声明：targetEventId（目标事件编号，不填=当前主事件）、basis（CAUSE/SOLUTION/LESSON；用户明确命令整理时填 EXPLICIT）、problemEvidence（用户原话里证明问题存在的连续片段）、supportingEvidence（用户原话里证明原因/尝试/收获的连续片段）。证据必须逐字来自目标事件的用户原话，不能来自助手回复、旁支或其他事件，后端会校验，对不上则按钮不出现。只描述问题现象、不带因果的错误操作、未来计划或单纯操作经过时不要调用；用户只是认可你的解释不算实际尝试；解释概念、回答旧记录、回顾复盘时不要调用，除非用户明确要求保存这次回顾。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
+    @Tool(name = "offerOrganize", description = "整理准入触发。只要用户这句已经给出：具体问题（现象）+ 至少一项（明确原因 CAUSE / 实际解决尝试 SOLUTION，失败也算 / 明确经验收获 LESSON），或明确说帮我整理、就这些，本轮必须立即调用本工具结束采访，禁止再追问时间、场景、日志、指标、验证等次要信息。参数：basis=CAUSE/SOLUTION/LESSON（用户明确命令整理时 EXPLICIT）；problemEvidence=用户原话中证明问题的连续片段；supportingEvidence=用户原话中证明原因/尝试/收获的连续片段（与 problemEvidence 不同，且两条都逐字来自本事件用户原话，后端会校验）。targetEventId 通常不用填（默认当前主事件）；只有整理的不是当前事件时才填系统备注里的编号，不知道编号就不要填、绝不编造。只描述问题现象且无原因/尝试/收获、未来计划、单纯操作经过、认可你的解释，都不是准入，不要调用。调用后正文只留一两句确认。")
     public String offerOrganize(
-            @ToolParam(description = "目标事件编号（系统备注里的事件 id）；不填表示当前主事件", required = false) Long targetEventId,
-            @ToolParam(description = "准入依据：CAUSE（明确原因）/ SOLUTION（实际解决尝试，失败也算）/ LESSON（明确收获）") String basis,
-            @ToolParam(description = "用户原话里证明具体问题/事件存在的连续片段（与原文逐字一致）", required = false) String problemEvidence,
-            @ToolParam(description = "用户原话里证明准入依据（原因/尝试/收获）的连续片段（与原文逐字一致）", required = false) String supportingEvidence) {
+            @ToolParam(description = "目标事件编号；通常省略（=当前主事件）；只有整理其他事件时才填系统备注里的编号，不要编造", required = false) Long targetEventId,
+            @ToolParam(description = "准入依据：CAUSE（明确原因）/ SOLUTION（实际尝试，失败也算）/ LESSON（明确收获）；用户明确命令整理时填 EXPLICIT") String basis,
+            @ToolParam(description = "证明具体问题的用户原话连续片段（逐字一致，至少 4 字）", required = false) String problemEvidence,
+            @ToolParam(description = "证明原因/尝试/收获的用户原话连续片段（逐字一致，至少 4 字，不能与问题证据相同）", required = false) String supportingEvidence) {
         organize = true;
         admission = new OrganizeReady.Admission(targetEventId, basis, problemEvidence, supportingEvidence);
         return "已记下，后端会校验证据来源。";
