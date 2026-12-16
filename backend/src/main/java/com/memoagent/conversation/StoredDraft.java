@@ -44,8 +44,17 @@ public class StoredDraft {
     private String solutionEvidence;
     private String lessonEvidence;
 
-    /** 原因确定性：CONFIRMED / SUSPECTED / UNCERTAIN / REJECTED；cause 为空时也清空 */
+    /** 原因确定性：CONFIRMED / SUSPECTED / UNCERTAIN / REJECTED；cause 为空时非 CONFIRMED 状态仍保留 */
     private String causeCertainty;
+
+    /** 正文事实声明（只保留证据校验通过的声明，按叙述顺序） */
+    private List<ContentClaim> contentClaims = new ArrayList<>();
+
+    /** 结果确定性：RESOLVED / REPORTED / UNCERTAIN / UNRESOLVED / UNKNOWN */
+    private String resultStatus;
+
+    /** 结果证据（通过来源校验才保留；未知时为空串） */
+    private String resultEvidence;
 
     /** 目标事件 id（事件边界）：草稿素材来自该事件的用户原话；null = 历史对话（全量素材） */
     private Long eventId;

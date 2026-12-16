@@ -16,6 +16,13 @@ public class MessagePayload {
     /** 这条助手回复结束后可以整理 */
     private boolean ready;
 
+    /** 整理准入审计信息（2026-12-16）：ready 由后端校验后计算；失败原因用于调试与 Benchmark 断言 */
+    private String readyBasis;
+
+    private Long readyTargetEventId;
+
+    private String readyFailureReason;
+
     private SupplementPayload supplement;
 
     private List<RefPayload> refs = new ArrayList<>();

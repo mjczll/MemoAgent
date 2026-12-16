@@ -15,15 +15,19 @@ public final class TurnSanitizer {
     public static final String ASSOCIATION = "association";
     public static final String REVIEW = "review";
 
+    /** 无效回复（空白 / 纯标点 / 只有工具标记）的兜底文案：不让用户看到孤立的标点 */
+    public static final String INVALID_REPLY_TEXT = "我还需要你再讲一句，才能接着问。";
+
     private TurnSanitizer() {
     }
 
     public static SanitizedTurn finish(TurnReply reply, List<RecallHit> hits) {
         TurnReply source = reply == null ? new TurnReply() : reply;
         String kind = normalizeKind(source.getKind());
-        String text = source.getText() == null ? "" : source.getText().trim();
-        if (text.isBlank()) {
-            text = "我还需要你再讲一句，才能接着问。";
+        // 2026-12-16：空白 / 纯中文标点 / 纯英文标点 / 只有标记都视为无效回复，不落成正常采访结果
+        String text = StreamTextCleaner.clean(source.getText() == null ? "" : source.getText().trim());
+        if (!StreamTextCleaner.hasMeaningfulContent(text)) {
+            text = INVALID_REPLY_TEXT;
             kind = INTERVIEW;
         }
 

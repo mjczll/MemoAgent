@@ -8,6 +8,7 @@ import com.memoagent.common.CurrentUser;
 import com.memoagent.common.DiaryOrigins;
 import com.memoagent.common.Texts;
 import com.memoagent.conversation.CommitResult;
+import com.memoagent.conversation.ConversationEventStore;
 import com.memoagent.conversation.ConversationModel;
 import com.memoagent.conversation.ConversationPrompts;
 import com.memoagent.conversation.ConversationRecall;
@@ -15,6 +16,7 @@ import com.memoagent.conversation.ConversationTitleService;
 import com.memoagent.conversation.DraftReply;
 import com.memoagent.conversation.DraftSanitizer;
 import com.memoagent.conversation.EventAttribution;
+import com.memoagent.conversation.EventSegmentSpec;
 import com.memoagent.conversation.KnowledgeCandidateSanitizer;
 import com.memoagent.conversation.KnowledgeResponse;
 import com.memoagent.conversation.AssetQueryTools;
@@ -36,7 +38,9 @@ import com.memoagent.dto.ExperienceCreateRequest;
 import com.memoagent.dto.KnowledgeCreateRequest;
 import com.memoagent.dto.KnowledgeDraftRequest;
 import com.memoagent.entity.Conversation;
+import com.memoagent.entity.ConversationEvent;
 import com.memoagent.entity.ConversationMessage;
+import com.memoagent.entity.ConversationMessageSegment;
 import com.memoagent.exception.BusinessException;
 import com.memoagent.vo.ConversationMessagesVO;
 import com.memoagent.mapper.ConversationMapper;
@@ -99,6 +103,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     private final ConversationMapper conversationMapper;
     private final ConversationMessageMapper messageMapper;
+    private final ConversationEventStore eventStore;
     private final ConversationModel conversationModel;
     private final ConversationRecall conversationRecall;
     private final AssetQueryTools assetQueryTools;
@@ -390,21 +395,65 @@ public class ConversationServiceImpl implements ConversationService {
         branch.setBranchPointMessageId(point.getId());
         conversationMapper.insert(branch);
 
-        // 事件边界：分支复制消息时事件 id 必须一起重映射（旧事件 id = 旧首条消息 id，
-        // 新分支里同一事件的首条消息有了新 id），否则分支里的归属全部指向原对话的消息。
+        List<ConversationEvent> sourceEvents = eventStore.events(id);
+        List<ConversationMessageSegment> sourceSegments = eventStore.segments(id);
+        boolean segmentMode = !sourceEvents.isEmpty() || !sourceSegments.isEmpty();
+
+        if (segmentMode) {
+            // 事件边界（2026-12-16）：事件实体、消息、片段、当前事件指针统一重映射。
+            // 1) 先复制消息并记录新旧消息 id 对应
+            Map<Long, Long> messageIdMap = new HashMap<>();
+            for (ConversationMessage message : messages(id)) {
+                if (message.getId() > point.getId()) {
+                    continue;
+                }
+                ConversationMessage copy = copyMessage(message, branch.getId());
+                messageMapper.insert(copy);
+                messageIdMap.put(message.getId(), copy.getId());
+            }
+            // 2) 复制事件实体（新事件 id 独立生成）
+            Map<Long, Long> eventIdMap = new HashMap<>();
+            for (ConversationEvent event : sourceEvents) {
+                Long newSourceMessageId = event.getSourceMessageId() == null
+                        ? null : messageIdMap.get(event.getSourceMessageId());
+                ConversationEvent created = eventStore.createEvent(
+                        branch.getId(), CurrentUser.id(), event.getTopic(), newSourceMessageId);
+                eventIdMap.put(event.getId(), created.getId());
+            }
+            // 3) 回填复制消息上的旧 event_id → 新事件 id（旧字段保留用于兼容与展示）
+            for (Map.Entry<Long, Long> entry : messageIdMap.entrySet()) {
+                ConversationMessage original = messageMapper.selectById(entry.getKey());
+                if (original == null || original.getEventId() == null) {
+                    continue;
+                }
+                Long mapped = eventIdMap.get(original.getEventId());
+                if (mapped == null || mapped.equals(original.getEventId())) {
+                    continue;
+                }
+                ConversationMessage patch = new ConversationMessage();
+                patch.setId(entry.getValue());
+                patch.setEventId(mapped);
+                messageMapper.updateById(patch);
+            }
+            // 4) 复制片段：重映射 message_id 与 event_id（旁支/待确认片段 eventId 保持 null）
+            List<ConversationMessageSegment> copies = EventAttribution.remapSegments(
+                    sourceSegments, branch.getId(), messageIdMap, eventIdMap);
+            eventStore.saveSegments(copies);
+            Long sourceCurrent = source.getCurrentEventId();
+            if (sourceCurrent != null && eventIdMap.containsKey(sourceCurrent)) {
+                branch.setCurrentEventId(eventIdMap.get(sourceCurrent));
+                conversationMapper.updateById(branch);
+            }
+            return detail(branch);
+        }
+
+        // 历史兼容路径（无事件实体/片段记录）：沿用旧的整条消息级重映射（旧事件 id = 首条消息 id）
         Map<Long, Long> eventIdMap = new HashMap<>();
         for (ConversationMessage message : messages(id)) {
             if (message.getId() > point.getId()) {
                 continue;
             }
-            ConversationMessage copy = new ConversationMessage();
-            copy.setConversationId(branch.getId());
-            copy.setRole(message.getRole());
-            copy.setKind(message.getKind());
-            copy.setText(message.getText());
-            copy.setPayloadJson(message.getPayloadJson());
-            copy.setCreatedAt(message.getCreatedAt());
-            copy.setEventRole(message.getEventRole());
+            ConversationMessage copy = copyMessage(message, branch.getId());
             Long oldEventId = message.getEventId();
             if (oldEventId != null && oldEventId.equals(message.getId())) {
                 // 事件首条消息：先插入拿到新 id，新事件 id = 新 id
@@ -425,6 +474,19 @@ public class ConversationServiceImpl implements ConversationService {
         return detail(branch);
     }
 
+    private ConversationMessage copyMessage(ConversationMessage message, Long branchId) {
+        ConversationMessage copy = new ConversationMessage();
+        copy.setConversationId(branchId);
+        copy.setRole(message.getRole());
+        copy.setKind(message.getKind());
+        copy.setText(message.getText());
+        copy.setPayloadJson(message.getPayloadJson());
+        copy.setCreatedAt(message.getCreatedAt());
+        copy.setEventRole(message.getEventRole());
+        copy.setEventId(message.getEventId());
+        return copy;
+    }
+
     /** 一轮生成在内存里的完整上下文：注册、停止、断连判断、收尾落库都围着它转 */
     private static final class ActiveTurn {
         final String turnId;
@@ -441,9 +503,14 @@ public class ConversationServiceImpl implements ConversationService {
         final boolean buffered;
         /** 本轮用户消息 id（事件归属与「新事件 id = 首条消息 id」都依赖它） */
         final Long userMessageId;
+        /** 本轮用户原话（片段偏移校验用） */
+        final String userText;
+        /** true = 走事件实体 + 片段新逻辑；false = 历史对话兼容路径（整条消息级归属） */
+        final boolean segmentMode;
 
         ActiveTurn(String turnId, Conversation conversation, SseEmitter emitter,
-                   TurnTools tools, List<String> keywords, boolean buffered, Long userMessageId) {
+                   TurnTools tools, List<String> keywords, boolean buffered, Long userMessageId,
+                   String userText, boolean segmentMode) {
             this.turnId = turnId;
             this.conversation = conversation;
             this.emitter = emitter;
@@ -451,6 +518,8 @@ public class ConversationServiceImpl implements ConversationService {
             this.keywords = keywords;
             this.buffered = buffered;
             this.userMessageId = userMessageId;
+            this.userText = userText;
+            this.segmentMode = segmentMode;
         }
     }
 
@@ -463,7 +532,14 @@ public class ConversationServiceImpl implements ConversationService {
         List<String> keywords = ConversationRecall.keywords(text);
         List<RecallHit> hits = conversationRecall.find(text);
         String prompt = turnPrompt(conversation.getId(), text, hits);
-        TurnTools tools = new TurnTools(hits);
+        // 事件归属：首轮对话（历史消息数 <= 1）或已有事件/片段记录的对话走片段级新逻辑；
+        // 历史对话（无事件/片段记录）保持整条消息级归属，避免错误解释历史事件
+        int messageCount = messages(conversation.getId()).size();
+        boolean segmentMode = eventStore.hasAnyEventOrSegment(conversation.getId()) || messageCount <= 1;
+        Set<Long> existingEventIds = segmentMode
+                ? eventStore.eventIds(conversation.getId())
+                : EventAttribution.existingEventIds(messages(conversation.getId()));
+        TurnTools tools = new TurnTools(hits, text, existingEventIds);
 
         // 同对话并发守卫：断连后生成还在继续跑，前端刷新页面会丢掉本地守卫，这里必须兜住
         if (registry.findByConversation(conversation.getId()) != null) {
@@ -474,7 +550,7 @@ public class ConversationServiceImpl implements ConversationService {
         // Redis 不可用时 buffered=false：断连退回「止损」旧行为，在线推送不受影响
         boolean buffered = buffer.start(conversation.getId(), turnId);
         SseEmitter emitter = new SseEmitter(300_000L);
-        ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered, userMessageId);
+        ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered, userMessageId, text, segmentMode);
 
         // 用户主动停止：dispose 订阅 + 半截内容落库。error 回调里的取消异常也会走到这，finished 标志防重入
         Runnable stopAction = () -> {
@@ -572,11 +648,16 @@ public class ConversationServiceImpl implements ConversationService {
         if (isReview(conversation.getId())) {
             return draftReview(conversation);
         }
-        // 事件边界（2026-12-15）：整理素材只取「目标事件」（当前主事件）的用户原话；
-        // 旁支问答、其他事件的叙述都不进草稿。历史对话无归属字段（currentEventId == null）退化为全量原话。
+        // 事件边界（2026-12-16）：整理素材只取「目标事件」的用户片段（片段级）；旁支 / 待确认 /
+        // 其他事件 / 助手内容都不进草稿。历史对话无片段记录时退化为旧的整条消息素材。
         Long targetEventId = conversation.getCurrentEventId();
-        List<String> userLines = eventUserLines(conversation.getId(), targetEventId);
+        List<ConversationMessage> history = messages(conversation.getId());
+        List<ConversationMessageSegment> segments = eventStore.segments(conversation.getId());
+        List<String> userLines = EventAttribution.eventSegmentLines(history, segments, targetEventId);
         if (userLines.isEmpty()) {
+            if (targetEventId == null && EventAttribution.hasPendingSegments(segments, null)) {
+                throw BusinessException.badRequest("这件事的归属还没有确认，请先说明要整理哪一件事");
+            }
             throw BusinessException.badRequest("还没有可以整理的内容");
         }
         List<String> storyLines = DraftSanitizer.storyLines(userLines);
@@ -690,13 +771,19 @@ public class ConversationServiceImpl implements ConversationService {
         Conversation conversation = requireOpen(id);
         Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
         List<RecallHit> hits = conversationRecall.find(text);
-        TurnSanitizer.SanitizedTurn turn = produceTurn(conversation.getId(), text, hits);
-        EventAttribution.Result attribution = resolveAttribution(conversation, null, turn.kind(), userMessageId);
-        applyAttribution(conversation, userMessageId, attribution);
-        // produceTurn 里已按全量用户话算过一次准入；这里按归属事件收窄（模型调用与否沿用原判定结果）
-        boolean modelReady = turn.payload().isReady();
-        turn.payload().setReady(OrganizeReady.allow(turn.kind(), modelReady,
-                eventUserTexts(conversation.getId(), attribution.eventId())));
+        TurnOutcome outcome = produceTurn(conversation.getId(), text, hits);
+        TurnSanitizer.SanitizedTurn turn = outcome.turn();
+        // 事件归属先于整理准入；非流式与流式共用同一套事件级准入规则（OrganizeReady.evaluate）
+        EventAttribution.Result attribution = applyAttributionForTurn(conversation, userMessageId, text,
+                outcome.eventAction(), outcome.eventEventId(), outcome.segments(), null, false, null, turn.kind());
+        boolean meaningful = StreamTextCleaner.hasMeaningfulContent(turn.text());
+        OrganizeReady.Evaluation evaluation = meaningful
+                ? evaluateReady(conversation, turn.kind(), text, outcome.admission())
+                : OrganizeReady.Evaluation.fail("无效回复");
+        turn.payload().setReady(evaluation.ready());
+        turn.payload().setReadyBasis(evaluation.basis());
+        turn.payload().setReadyTargetEventId(evaluation.targetEventId());
+        turn.payload().setReadyFailureReason(evaluation.reason());
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
                 StreamTextCleaner.clean(turn.text()), turn.payload(), attribution.eventId(), attribution.role());
         if (DRAFTED.equals(conversation.getStatus())) {
@@ -727,39 +814,55 @@ public class ConversationServiceImpl implements ConversationService {
         Conversation conversation = turn.conversation;
         try {
             String text = StreamTextCleaner.clean(turn.visible.toString().strip());
-            if (stopped && !StringUtils.hasText(text)) {
-                // 半个字都没生成：没有可落库的内容；用户消息仍按默认规则落事件归属，直接终局
-                EventAttribution.Result fallback = resolveAttribution(conversation, turn.tools, TurnSanitizer.INTERVIEW, turn.userMessageId);
-                applyAttribution(conversation, turn.userMessageId, fallback);
+            if (stopped && !StreamTextCleaner.hasMeaningfulContent(text)) {
+                // 半个字都没生成（或只有标点/标记）：没有可落库的内容；用户消息仍按规则落事件归属，直接终局
+                applyAttributionForTurn(conversation, turn.userMessageId, turn.userText,
+                        turn.tools.eventAction(), turn.tools.eventTargetId(), null, turn.tools.segments(),
+                        turn.tools.segmentationAttempted(), turn.tools.segmentationError(), TurnSanitizer.INTERVIEW);
                 touch(conversation);
                 completeQuietly(emitter);
                 return;
             }
             MessagePayload payload = new MessagePayload();
             String kind = TurnSanitizer.INTERVIEW;
+            boolean meaningful = StreamTextCleaner.hasMeaningfulContent(text);
             if (stopped) {
                 payload.setReady(false);
             } else if (failed) {
-                text = StringUtils.hasText(text)
-                        ? text
-                        : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
+                text = meaningful ? text : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
             } else {
                 turn.tools.proposeRelated(turn.keywords, alreadyLinked(conversation.getId()));
                 turn.tools.apply(payload);
                 kind = turn.tools.kind();
-                if (!StringUtils.hasText(text)) {
-                    text = "我还需要你再讲一句，才能接着问。";
+                if (!meaningful) {
+                    // 无效回复（纯空白 / 纯中文标点 / 纯英文标点 / 只有标记）：不落成正常采访结果，
+                    // 丢弃本轮工具产生的补充与引用，不触发整理按钮
+                    text = TurnSanitizer.INVALID_REPLY_TEXT;
                     kind = TurnSanitizer.INTERVIEW;
+                    payload.setSupplement(null);
+                    payload.setLinks(List.of());
+                    payload.setRefs(List.of());
                 }
             }
-            boolean offered = turn.tools.offeredOrganize() || OrganizeReady.spokenOffer(text);
-            // 事件边界（2026-12-15）：消息归属落库 → 整理准入只按「目标事件」的用户原话统计
-            // （旁支/其他事件的内容不能把当前事件凑进整理条件）
-            EventAttribution.Result attribution = resolveAttribution(conversation, turn.tools, kind, turn.userMessageId);
-            applyAttribution(conversation, turn.userMessageId, attribution);
-            if (!stopped) {
-                payload.setReady(OrganizeReady.allow(kind, !failed && offered,
-                        eventUserTexts(conversation.getId(), attribution.eventId())));
+            String attributionKind = kind;
+            boolean offered = meaningful && !failed && !stopped && turn.tools.offeredOrganize();
+            OrganizeReady.Admission admission = offered ? turn.tools.admission() : null;
+            // 先完成事件归属（片段级 / 旁支认可兜底），再按目标事件做结构化准入校验
+            EventAttribution.Result attribution = applyAttributionForTurn(conversation, turn.userMessageId, turn.userText,
+                    turn.tools.eventAction(), turn.tools.eventTargetId(), null, turn.tools.segments(),
+                    turn.tools.segmentationAttempted(), turn.tools.segmentationError(), attributionKind);
+            if (!stopped && !failed) {
+                OrganizeReady.Evaluation evaluation = meaningful
+                        ? evaluateReady(conversation, kind, turn.userText, admission)
+                        : OrganizeReady.Evaluation.fail("无效回复");
+                payload.setReady(evaluation.ready());
+                payload.setReadyBasis(evaluation.basis());
+                payload.setReadyTargetEventId(evaluation.targetEventId());
+                payload.setReadyFailureReason(evaluation.reason());
+            } else {
+                payload.setReady(false);
+                payload.setReadyBasis("");
+                payload.setReadyFailureReason(stopped ? "用户停止生成" : "模型调用失败");
             }
             insertMessage(conversation.getId(), ASSISTANT, kind, text, payload, attribution.eventId(), attribution.role());
             touch(conversation);
@@ -816,35 +919,32 @@ public class ConversationServiceImpl implements ConversationService {
         return ids;
     }
 
-    private void markReady(TurnSanitizer.SanitizedTurn turn, boolean modelReady, List<String> userTexts) {
-        turn.payload().setReady(OrganizeReady.allow(turn.kind(), modelReady, userTexts));
+    private record TurnOutcome(TurnSanitizer.SanitizedTurn turn, String eventAction, Long eventEventId,
+                               List<EventSegmentSpec> segments, OrganizeReady.Admission admission) {
     }
 
-    private List<String> userTexts(Long conversationId) {
-        return messages(conversationId).stream()
-                .filter(message -> USER.equals(message.getRole()))
-                .map(ConversationMessage::getText)
-                .toList();
-    }
-
-    private TurnSanitizer.SanitizedTurn produceTurn(Long conversationId, String text, List<RecallHit> hits) {
+    private TurnOutcome produceTurn(Long conversationId, String text, List<RecallHit> hits) {
         if (!conversationModel.available()) {
             TurnReply reply = new TurnReply();
             reply.setKind(TurnSanitizer.INTERVIEW);
             reply.setText(ConversationPrompts.unavailableText());
-            return TurnSanitizer.finish(reply, List.of());
+            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null);
         }
         try {
             TurnReply reply = conversationModel.reply(turnPrompt(conversationId, text, hits));
             TurnSanitizer.SanitizedTurn turn = TurnSanitizer.finish(reply, hits);
-            markReady(turn, reply.isReady() || OrganizeReady.spokenOffer(turn.text()), userTexts(conversationId));
-            return turn;
+            List<EventSegmentSpec> segments = reply.getSegments() == null ? List.of() : reply.getSegments();
+            OrganizeReady.Admission admission = reply.isReady()
+                    ? new OrganizeReady.Admission(reply.getReadyTargetEventId(), reply.getReadyBasis(),
+                    reply.getReadyProblemEvidence(), reply.getReadySupportingEvidence())
+                    : null;
+            return new TurnOutcome(turn, reply.getEventAction(), reply.getEventEventId(), segments, admission);
         } catch (RuntimeException exception) {
             log.warn("Conversation model failed", exception);
             TurnReply reply = new TurnReply();
             reply.setKind(TurnSanitizer.INTERVIEW);
             reply.setText("这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。");
-            return TurnSanitizer.finish(reply, List.of());
+            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null);
         }
     }
 
@@ -1109,18 +1209,6 @@ public class ConversationServiceImpl implements ConversationService {
         if (request.getTags() != null) {
             draft.setTags(Texts.normalizeTags(request.getTags()));
         }
-        if (request.getProblem() != null) {
-            draft.setProblem(request.getProblem().trim());
-        }
-        if (request.getCause() != null) {
-            draft.setCause(request.getCause().trim());
-        }
-        if (request.getSolution() != null) {
-            draft.setSolution(request.getSolution().trim());
-        }
-        if (request.getLesson() != null) {
-            draft.setLesson(request.getLesson().trim());
-        }
     }
 
     private String turnPrompt(Long conversationId, String text, List<RecallHit> hits) {
@@ -1180,31 +1268,56 @@ public class ConversationServiceImpl implements ConversationService {
      * 没有任何归属数据（首轮或历史对话）时不输出，避免模型臆造编号。
      */
     private void appendEventContext(StringBuilder prompt, Long conversationId) {
-        Map<Long, String> topics = EventAttribution.eventTopics(messages(conversationId));
-        if (topics.isEmpty()) {
-            return;
-        }
-        Conversation conversation = conversationMapper.selectById(conversationId);
-        Long current = conversation == null ? null : conversation.getCurrentEventId();
-        prompt.append("[系统备注，不要复述给用户] 事件归属：");
-        if (current != null && topics.containsKey(current)) {
-            prompt.append("当前主事件 #").append(current).append("「").append(topics.get(current)).append("」；");
-        } else {
-            prompt.append("当前还没有主事件；");
-        }
-        prompt.append("已有事件：");
-        int count = 0;
-        for (Map.Entry<Long, String> entry : topics.entrySet()) {
-            if (count > 0) {
-                prompt.append("；");
+        List<ConversationMessage> history = messages(conversationId);
+        List<ConversationMessageSegment> segments = eventStore.segments(conversationId);
+        boolean segmentMode = !eventStore.events(conversationId).isEmpty() || !segments.isEmpty();
+        Map<Long, String> topics = segmentMode ? eventStore.topics(conversationId) : EventAttribution.eventTopics(history);
+        if (!topics.isEmpty()) {
+            Conversation conversation = conversationMapper.selectById(conversationId);
+            Long current = conversation == null ? null : conversation.getCurrentEventId();
+            prompt.append("[系统备注，不要复述给用户] 事件归属：");
+            if (current != null && topics.containsKey(current)) {
+                prompt.append("当前主事件 #").append(current).append("「").append(topics.get(current)).append("」；");
+            } else {
+                prompt.append("当前还没有主事件；");
             }
-            prompt.append("#").append(entry.getKey()).append("「").append(entry.getValue()).append("」");
-            count += 1;
-            if (count >= 8) {
-                break;
+            prompt.append("已有事件：");
+            int count = 0;
+            for (Map.Entry<Long, String> entry : topics.entrySet()) {
+                if (count > 0) {
+                    prompt.append("；");
+                }
+                prompt.append("#").append(entry.getKey()).append("「").append(entry.getValue()).append("」");
+                count += 1;
+                if (count >= 8) {
+                    break;
+                }
+            }
+            prompt.append("。用户开启一段新的独立经历时调用 bindEvent(action=NEW)；回到已有事件时调用 bindEvent(action=RESUME, eventId=该事件编号)；临时旁支（概念/方法咨询）调用 bindEvent(action=SIDEBAR)；继续当前主事件不用调用。\n");
+        }
+        prompt.append("[系统备注，不要复述给用户] 如果用户最新一句同时讲了多件独立经历，或一句话里夹着旁支，必须用 bindEvent 的 segments 参数把整句切成连续、不重叠、完整覆盖全文的片段（start/end 为从 0 开始的字符偏移、含首不含尾，text 为原样连续子串，role=MAIN/NEW/RESUME/SIDEBAR，RESUME 带 eventId）；单事件消息用 action 即可。\n");
+        // 上一条用户消息若还处于待确认（上次切分未通过校验），本轮提醒模型重新标注或澄清
+        ConversationMessage lastUser = null;
+        for (ConversationMessage message : history) {
+            if (USER.equals(message.getRole())) {
+                lastUser = message;
             }
         }
-        prompt.append("。用户开启一段新的独立经历时调用 bindEvent(action=NEW)；回到已有事件时调用 bindEvent(action=RESUME, eventId=该事件编号)；用户这句是临时旁支（概念/方法咨询，不该并进任何事件）时调用 bindEvent(action=SIDEBAR)；继续当前主事件不用调用。\n");
+        boolean pendingBeforeLatest = false;
+        if (segmentMode) {
+            for (ConversationMessage message : history) {
+                if (!USER.equals(message.getRole()) || (lastUser != null && message.getId().equals(lastUser.getId()))) {
+                    continue;
+                }
+                if (EventAttribution.hasPendingSegments(segments, message.getId())) {
+                    pendingBeforeLatest = true;
+                    break;
+                }
+            }
+        }
+        if (pendingBeforeLatest) {
+            prompt.append("[系统备注，不要复述给用户] 上一条用户消息的事件归属待确认（切分未通过校验）：请重新用 bindEvent(segments=...) 标注，或在回复里先问清这句话要记的是哪一件事；不要把它并入主事件。\n");
+        }
     }
 
     /**
@@ -1319,51 +1432,196 @@ public class ConversationServiceImpl implements ConversationService {
         return message.getId();
     }
 
-    /** 事件归属判定（模型 bindEvent 语义标注优先，路由兜底；RESUME 目标由后端验证存在性）。 */
-    private EventAttribution.Result resolveAttribution(Conversation conversation, TurnTools tools, String kind, Long userMessageId) {
-        Set<Long> existing = EventAttribution.existingEventIds(messages(conversation.getId()));
-        return EventAttribution.resolve(
-                tools == null ? null : tools.eventAction(),
-                tools == null ? null : tools.eventTargetId(),
-                kind,
-                conversation.getCurrentEventId(),
-                userMessageId,
-                existing);
+    /** 历史兼容路径的整条消息归属判定（模型 bindEvent 语义标注优先，路由兜底；RESUME 目标验证存在性）。 */
+    private EventAttribution.Result resolveLegacyAttribution(Conversation conversation, String action, Long targetEventId,
+                                                             String kind, Long userMessageId, List<ConversationMessage> history) {
+        Set<Long> existing = EventAttribution.existingEventIds(history);
+        return EventAttribution.resolve(action, targetEventId, kind, conversation.getCurrentEventId(), userMessageId, existing);
     }
 
-    /** 把归属写到用户消息，并在非旁支时推进会话的当前主事件。 */
-    private void applyAttribution(Conversation conversation, Long userMessageId, EventAttribution.Result attribution) {
-        if (userMessageId != null) {
-            ConversationMessage patch = new ConversationMessage();
-            patch.setId(userMessageId);
-            patch.setEventId(attribution.eventId());
-            patch.setEventRole(attribution.role());
-            messageMapper.updateById(patch);
+    /**
+     * 本轮用户消息的事件归属：先归属、后准入。
+     * <ul>
+     *   <li>片段级新逻辑（首轮对话或已有事件/片段记录）：优先使用模型片段标注（已校验的 spans 或非流式 segments），
+     *       校验失败记 PENDING（待确认）；无片段时依次走「旁支认可兜底」与整条消息级判定；</li>
+     *   <li>历史兼容路径（无事件/片段记录的旧对话）：保持整条消息级归属（旧 event id = 首条消息 id）。</li>
+     * </ul>
+     * 返回用户消息的「主归属」（首个非旁支事件），并推进 conversation.currentEventId。
+     */
+    private EventAttribution.Result applyAttributionForTurn(Conversation conversation, Long userMessageId, String userText,
+            String action, Long targetEventId, List<EventSegmentSpec> rawSpecs, List<EventAttribution.Span> preValidated,
+            boolean segmentationAttempted, String segmentationError, String kind) {
+        Long conversationId = conversation.getId();
+        List<ConversationMessage> history = messages(conversationId);
+        boolean segmentMode = eventStore.hasAnyEventOrSegment(conversationId) || history.size() <= 1;
+        if (!segmentMode) {
+            EventAttribution.Result legacy = resolveLegacyAttribution(conversation, action, targetEventId, kind,
+                    userMessageId, history);
+            patchMessageAttribution(userMessageId, legacy.eventId(), legacy.role());
+            if (!legacy.sidebar() && legacy.eventId() != null
+                    && !Objects.equals(conversation.getCurrentEventId(), legacy.eventId())) {
+                conversation.setCurrentEventId(legacy.eventId());
+            }
+            return legacy;
         }
-        if (!attribution.sidebar() && attribution.eventId() != null
-                && !Objects.equals(conversation.getCurrentEventId(), attribution.eventId())) {
-            conversation.setCurrentEventId(attribution.eventId());
-        }
-    }
 
-    /** 目标事件的用户原话（前提：用户消息已归属）；eventId 为 null（历史对话无归属）退化为全量。 */
-    private List<String> eventUserTexts(Long conversationId, Long eventId) {
-        if (eventId == null) {
-            return userTexts(conversationId);
-        }
-        return EventAttribution.eventUserLines(messages(conversationId), eventId);
-    }
-
-    /** 草稿素材：目标事件的用户原话（含空白行过滤）；eventId 为 null 时退化为全部用户原话。 */
-    private List<String> eventUserLines(Long conversationId, Long eventId) {
-        List<String> lines = eventUserTexts(conversationId, eventId);
-        List<String> result = new ArrayList<>();
-        for (String line : lines) {
-            if (StringUtils.hasText(line)) {
-                result.add(line);
+        Set<Long> existing = eventStore.eventIds(conversationId);
+        List<EventAttribution.Span> spans = preValidated == null ? List.of() : preValidated;
+        boolean attempted = segmentationAttempted;
+        if (spans.isEmpty() && rawSpecs != null && !rawSpecs.isEmpty()) {
+            attempted = true;
+            EventAttribution.SegmentValidation validation = EventAttribution.validateSegments(userText, rawSpecs, existing);
+            if (validation.valid()) {
+                spans = validation.spans();
+            } else {
+                segmentationError = validation.error();
             }
         }
-        return result;
+        if (spans.isEmpty()) {
+            if (attempted) {
+                // 模型尝试切分但校验失败（或未通过）：标记待确认，不回退整条消息归属 MAIN
+                persistPendingSegment(conversationId, userMessageId, userText);
+                patchMessageAttribution(userMessageId, null, EventAttribution.ROLE_PENDING);
+                return new EventAttribution.Result(null, EventAttribution.ROLE_PENDING);
+            }
+            // 旁支认可兜底（EVENT-006）：上一条助手是解释，用户只是认可/感谢且无实际执行表述 → SIDEBAR
+            String lastKind = lastAssistantKind(history, userMessageId);
+            if (EventAttribution.approvalOnlyAfterSupplement(userText, lastKind)) {
+                spans = List.of(new EventAttribution.Span(0, userText.length(), EventAttribution.ROLE_SIDEBAR, null, userText));
+            } else {
+                spans = List.of(wholeMessageSpan(conversation, existing, action, targetEventId, kind, userText));
+            }
+        }
+
+        List<ConversationMessageSegment> rows = new ArrayList<>();
+        Long current = conversation.getCurrentEventId();
+        Set<Long> known = new LinkedHashSet<>(existing);
+        Long primaryEventId = null;
+        String primaryRole = null;
+        for (EventAttribution.Span span : spans) {
+            String role = span.role();
+            Long eventId = null;
+            if (EventAttribution.ROLE_SIDEBAR.equals(role)) {
+                eventId = null;
+            } else if (EventAttribution.ROLE_RESUME.equals(role)) {
+                eventId = span.eventId();
+                current = eventId;
+            } else if (EventAttribution.ROLE_MAIN.equals(role) && current != null && known.contains(current)) {
+                eventId = current;
+            } else {
+                // 新事件：独立自增 id，不再绑定消息 id
+                ConversationEvent created = eventStore.createEvent(conversationId, CurrentUser.id(),
+                        EventAttribution.topicOf(span.text()), userMessageId);
+                eventId = created.getId();
+                known.add(eventId);
+                current = eventId;
+                role = EventAttribution.ROLE_NEW;
+            }
+            ConversationMessageSegment row = new ConversationMessageSegment();
+            row.setConversationId(conversationId);
+            row.setMessageId(userMessageId);
+            row.setEventId(eventId);
+            row.setRole(role);
+            row.setStartOffset(span.start());
+            row.setEndOffset(span.end());
+            row.setText(span.text());
+            rows.add(row);
+            if (eventId != null && primaryEventId == null) {
+                primaryEventId = eventId;
+                primaryRole = role;
+            }
+        }
+        eventStore.saveSegments(rows);
+        if (primaryRole == null) {
+            primaryRole = EventAttribution.ROLE_SIDEBAR;
+        }
+        if (current != null && !Objects.equals(conversation.getCurrentEventId(), current)) {
+            conversation.setCurrentEventId(current);
+        }
+        patchMessageAttribution(userMessageId, primaryEventId, primaryRole);
+        return new EventAttribution.Result(primaryEventId, primaryRole);
+    }
+
+    /** 整条消息级的片段构造（无片段标注时的单事件归并）。 */
+    private EventAttribution.Span wholeMessageSpan(Conversation conversation, Set<Long> existing,
+            String action, Long targetEventId, String kind, String userText) {
+        int length = userText == null ? 0 : userText.length();
+        String text = userText == null ? "" : userText;
+        String act = action == null ? "" : action.trim().toUpperCase(java.util.Locale.ROOT);
+        Long current = conversation.getCurrentEventId();
+        if (EventAttribution.ACTION_SIDEBAR.equals(act)) {
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_SIDEBAR, null, text);
+        }
+        if (EventAttribution.ACTION_RESUME.equals(act) && targetEventId != null && existing.contains(targetEventId)) {
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_RESUME, targetEventId, text);
+        }
+        if (EventAttribution.ACTION_NEW.equals(act)) {
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_NEW, null, text);
+        }
+        if (EventAttribution.ACTION_MAIN.equals(act)) {
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);
+        }
+        if (TurnSanitizer.SUPPLEMENT.equals(kind) || TurnSanitizer.RECALL.equals(kind) || TurnSanitizer.REVIEW.equals(kind)) {
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_SIDEBAR, null, text);
+        }
+        return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);
+    }
+
+    private void persistPendingSegment(Long conversationId, Long messageId, String userText) {
+        ConversationMessageSegment row = new ConversationMessageSegment();
+        row.setConversationId(conversationId);
+        row.setMessageId(messageId);
+        row.setEventId(null);
+        row.setRole(EventAttribution.ROLE_PENDING);
+        row.setStartOffset(0);
+        row.setEndOffset(userText == null ? 0 : userText.length());
+        row.setText(userText == null ? "" : userText);
+        eventStore.saveSegments(List.of(row));
+    }
+
+    private void patchMessageAttribution(Long messageId, Long eventId, String role) {
+        if (messageId == null) {
+            return;
+        }
+        ConversationMessage patch = new ConversationMessage();
+        patch.setId(messageId);
+        patch.setEventId(eventId);
+        patch.setEventRole(role);
+        messageMapper.updateById(patch);
+    }
+
+    private String lastAssistantKind(List<ConversationMessage> history, Long beforeUserMessageId) {
+        if (history == null) {
+            return null;
+        }
+        for (int index = history.size() - 1; index >= 0; index -= 1) {
+            ConversationMessage message = history.get(index);
+            if (!ASSISTANT.equals(message.getRole())) {
+                continue;
+            }
+            if (beforeUserMessageId != null && message.getId() != null && message.getId() >= beforeUserMessageId) {
+                continue;
+            }
+            return message.getKind();
+        }
+        return null;
+    }
+
+    /** 事件级整理准入判定（流式与非流式共用）：目标事件存在、有有效素材、模型声明证据可溯源才 ready。 */
+    private OrganizeReady.Evaluation evaluateReady(Conversation conversation, String kind, String userText,
+                                                   OrganizeReady.Admission admission) {
+        Long conversationId = conversation.getId();
+        boolean segmentMode = eventStore.hasAnyEventOrSegment(conversationId);
+        List<ConversationMessage> history = messages(conversationId);
+        Set<Long> existing = segmentMode ? eventStore.eventIds(conversationId) : EventAttribution.existingEventIds(history);
+        Map<Long, String> topics = segmentMode ? eventStore.topics(conversationId) : EventAttribution.eventTopics(history);
+        return OrganizeReady.evaluate(kind, userText, admission, conversation.getCurrentEventId(), existing, topics,
+                eventId -> DraftSanitizer.storyLines(materialOfEvent(conversationId, eventId)));
+    }
+
+    /** 目标事件的用户素材（片段级；历史对话无片段时退化为旧整条消息素材）。 */
+    private List<String> materialOfEvent(Long conversationId, Long eventId) {
+        return EventAttribution.eventSegmentLines(messages(conversationId), eventStore.segments(conversationId), eventId);
     }
 
     private Conversation requireOpen(Long id) {

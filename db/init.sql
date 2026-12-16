@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS conversation (
     -- 对话分支（2026-12-03）：来源对话与分叉点消息，NULL=原生对话
     branch_parent_id BIGINT DEFAULT NULL,
     branch_point_message_id BIGINT DEFAULT NULL,
-    -- 事件边界（2026-12-15）：当前主事件 id（= 该事件首条用户消息的 message id），NULL = 尚未归属
+    -- 事件边界：当前主事件 id；2026-12-16 起指向 conversation_event.id（旧对话仍为旧首条消息 id）
     current_event_id BIGINT DEFAULT NULL,
     deleted TINYINT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL,
@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS conversation_message (
     text MEDIUMTEXT NOT NULL,
     payload_json MEDIUMTEXT,
     -- 事件边界（2026-12-15）：消息归属的事件 id（旁支为 NULL）与归属角色 MAIN_EVENT/SIDEBAR/NEW_EVENT/RESUME_EVENT
+    -- 2026-12-16 起新逻辑以 conversation_event + conversation_message_segment 为准，本字段保留用于历史兼容与展示
     event_id BIGINT DEFAULT NULL,
     event_role VARCHAR(16) DEFAULT NULL,
     created_at DATETIME NOT NULL,
@@ -186,6 +187,33 @@ CREATE TABLE IF NOT EXISTS conversation_message (
     KEY idx_conversation_message (conversation_id, id),
     KEY idx_conversation_message_event (conversation_id, event_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 事件边界重构（2026-12-16）：事件实体（id 独立自增）+ 用户消息事件片段
+CREATE TABLE IF NOT EXISTS conversation_event (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL DEFAULT 1,
+    topic VARCHAR(200) NOT NULL DEFAULT '' COMMENT '事件主题摘要（首段原文截断 30 字）',
+    source_message_id BIGINT DEFAULT NULL COMMENT '事件首次出现的用户消息 id',
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_conversation_event_conversation (conversation_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='对话事件实体';
+
+CREATE TABLE IF NOT EXISTS conversation_message_segment (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL,
+    event_id BIGINT DEFAULT NULL COMMENT '所属事件 id；旁支 / 待确认为 NULL',
+    role VARCHAR(16) NOT NULL COMMENT 'MAIN_EVENT / SIDEBAR / NEW_EVENT / RESUME_EVENT / PENDING',
+    start_offset INT NOT NULL COMMENT '片段起始偏移（含）',
+    end_offset INT NOT NULL COMMENT '片段结束偏移（不含）',
+    text MEDIUMTEXT NOT NULL COMMENT '片段原文，必须等于 message.text 的对应子串',
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_cms_message (message_id),
+    KEY idx_cms_conversation_event (conversation_id, event_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户消息中的事件片段';
 
 CREATE TABLE IF NOT EXISTS knowledge_related (
     id BIGINT NOT NULL AUTO_INCREMENT,

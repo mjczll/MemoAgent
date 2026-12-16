@@ -14,8 +14,24 @@ public class TurnReply {
 
     private String text;
 
-    /** 这次回复之后，是否可以请用户整理成记录 */
+    /** 这次回复之后，是否可以请用户整理成记录（模型声明；后端校验证据后才生效） */
     private boolean ready;
+
+    /** 事件归属标注（非流式 TURN JSON 与流式 bindEvent 对齐） */
+    private String eventAction;
+
+    private Long eventEventId;
+
+    private List<EventSegmentSpec> segments = new ArrayList<>();
+
+    /** 结构化准入声明（与 offerOrganize 参数对齐） */
+    private String readyBasis;
+
+    private Long readyTargetEventId;
+
+    private String readyProblemEvidence;
+
+    private String readySupportingEvidence;
 
     private String supplementTitle;
 

@@ -36,6 +36,16 @@ public class TurnTools {
     /** 事件归属标注（bindEvent 工具）：动作与目标事件 id；未调用时为 null（按路由兜底） */
     private String eventAction;
     private Long eventTargetId;
+    /** 本轮用户原话（片段偏移校验用）与会话已有事件 id（RESUME 目标校验用） */
+    private final String messageText;
+    private final Set<Long> existingEventIds;
+    /** 片段级归属（bindEvent.segments 校验通过后的结果） */
+    private List<EventAttribution.Span> segments = List.of();
+    /** 模型是否尝试过片段切分（无论成败）；失败时服务端记 PENDING，不回退整条 MAIN */
+    private boolean segmentationAttempted;
+    private String segmentationError;
+    /** 结构化整理准入声明（offerOrganize 参数） */
+    private OrganizeReady.Admission admission;
     private MessagePayload.SupplementPayload supplement;
     private final List<MessagePayload.LinkPayload> links = new ArrayList<>();
     private final List<MessagePayload.RefPayload> refs = new ArrayList<>();
@@ -50,6 +60,12 @@ public class TurnTools {
     private int listingListed;
 
     public TurnTools(List<RecallHit> hits) {
+        this(hits, null, Set.of());
+    }
+
+    public TurnTools(List<RecallHit> hits, String messageText, Set<Long> existingEventIds) {
+        this.messageText = messageText;
+        this.existingEventIds = existingEventIds == null ? Set.of() : Set.copyOf(existingEventIds);
         Set<Long> diaries = new LinkedHashSet<>();
         Set<Long> experiences = new LinkedHashSet<>();
         Set<Long> knowledge = new LinkedHashSet<>();
@@ -76,10 +92,88 @@ public class TurnTools {
         this.hits = hits == null ? List.of() : List.copyOf(hits);
     }
 
-    @Tool(name = "bindEvent", description = "标注用户这一句属于哪个事件，只在下面三种情况调用：用户明确开启一段新的独立经历（action=NEW）；用户回到之前某件事继续讲或要求整理它（action=RESUME，eventId 填系统备注里已有事件的编号）；用户这句是临时旁支、不该并进任何事件（action=SIDEBAR）。继续当前主事件、普通追问都不用调用（默认归当前主事件）。")
+    /** 片段标注参数（spring-ai 工具 schema 用普通 POJO） */
+    public static class SegmentParam {
+        private Integer start;
+        private Integer end;
+        private String text;
+        private String role;
+        private Long eventId;
+
+        public Integer getStart() {
+            return start;
+        }
+
+        public void setStart(Integer start) {
+            this.start = start;
+        }
+
+        public Integer getEnd() {
+            return end;
+        }
+
+        public void setEnd(Integer end) {
+            this.end = end;
+        }
+
+        public String getText() {
+            return text;
+        }
+
+        public void setText(String text) {
+            this.text = text;
+        }
+
+        public String getRole() {
+            return role;
+        }
+
+        public void setRole(String role) {
+            this.role = role;
+        }
+
+        public Long getEventId() {
+            return eventId;
+        }
+
+        public void setEventId(Long eventId) {
+            this.eventId = eventId;
+        }
+    }
+
+    @Tool(name = "bindEvent", description = "标注用户这一句的事件归属。整条消息只讲一段经历时用 action：NEW 开启新的独立经历 / RESUME 回到已有事件（eventId 填系统备注里的事件编号）/ SIDEBAR 临时旁支（概念、方法、未来计划咨询，不该并进任何事件）；继续当前主事件、普通追问不用调用。若用户这一句同时讲了多件独立经历或一句话里夹着旁支，必须用 segments 把整条消息切成连续、不重叠、完整覆盖全文的片段，每段给出 start/end（从 0 开始的字符偏移，含首不含尾）、text（原样连续子串）、role（MAIN/NEW/RESUME/SIDEBAR，RESUME 需带 eventId）；事实片段只能来自用户原话。用户只是认可你上一条解释（听起来不错、这个方案不错等）而没说自己实际做了什么时，标 SIDEBAR。切分没把握时不要硬切。")
     public String bindEvent(
-            @ToolParam(description = "归属动作：NEW / RESUME / SIDEBAR / MAIN") String action,
-            @ToolParam(description = "RESUME 时的目标事件 id（取自系统备注里已有事件的编号）；其余动作不需要", required = false) Long eventId) {
+            @ToolParam(description = "整条消息归属动作：NEW / RESUME / SIDEBAR / MAIN；使用 segments 时不需要", required = false) String action,
+            @ToolParam(description = "RESUME 时的目标事件 id（取自系统备注里已有事件的编号）；其余动作不需要", required = false) Long eventId,
+            @ToolParam(description = "多事件/旁支片段切分：连续不重叠完整覆盖整条消息的片段列表", required = false) List<SegmentParam> segments) {
+        if (segments != null && !segments.isEmpty()) {
+            segmentationAttempted = true;
+            if (messageText == null || messageText.isEmpty()) {
+                segmentationError = "当前没有可标注的用户消息";
+                this.segments = List.of();
+                return "片段归属没有记下：" + segmentationError;
+            }
+            List<EventSegmentSpec> specs = new ArrayList<>();
+            for (SegmentParam param : segments) {
+                if (param == null) {
+                    segmentationError = "片段为空";
+                    this.segments = List.of();
+                    return "片段归属没有记下：" + segmentationError;
+                }
+                specs.add(new EventSegmentSpec(param.getStart(), param.getEnd(), param.getText(), param.getRole(), param.getEventId()));
+            }
+            EventAttribution.SegmentValidation validation =
+                    EventAttribution.validateSegments(messageText, specs, existingEventIds);
+            if (!validation.valid()) {
+                segmentationError = validation.error();
+                this.segments = List.of();
+                return "片段切分无效，没有记下：" + segmentationError;
+            }
+            this.segments = validation.spans();
+            this.eventAction = null;
+            this.eventTargetId = null;
+            return "已记下片段归属。";
+        }
         String act = action == null ? "" : action.trim().toUpperCase(java.util.Locale.ROOT);
         if (!List.of("MAIN", "SIDEBAR", "NEW", "RESUME").contains(act)) {
             return "无法识别的归属动作，这次没有记下。";
@@ -89,10 +183,15 @@ public class TurnTools {
         return "已记下事件归属。";
     }
 
-    @Tool(name = "offerOrganize", description = "触发条件：用户讲了一件具体的问题或经历，并至少明确表达了其中一项——导致问题的明确原因（有因果依据）、为解决问题所做的尝试或办法（失败的也算）、或明确的经验收获，三类占其一即可调用；或明确说帮我整理、就这些。满足准入且剩下的缺失不会实质影响记录准确性时必须调用以结束采访，不要为补齐字段继续追问，也不要复述用户原话。只描述问题现象、不带因果的错误操作或单纯操作经过时不要调用，内容再长也一样，此时应继续追问原因、尝试和收获。解释概念、回答旧记录、回顾历史时不要调用，除非用户明确要求保存这次回顾。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
-    public String offerOrganize() {
+    @Tool(name = "offerOrganize", description = "触发条件：用户讲了一件具体的问题或经历，并至少明确表达了其中一项——导致问题的明确原因（有因果依据）、为解决问题所做的尝试或办法（失败的也算）、或明确的经验收获，三类占其一即可；或用户明确说帮我整理、就这些、保存。满足准入且剩下的缺失不会实质影响记录准确性时必须调用以结束采访，不要为补齐字段继续追问，也不要复述用户原话。必须提交结构化准入声明：targetEventId（目标事件编号，不填=当前主事件）、basis（CAUSE/SOLUTION/LESSON；用户明确命令整理时填 EXPLICIT）、problemEvidence（用户原话里证明问题存在的连续片段）、supportingEvidence（用户原话里证明原因/尝试/收获的连续片段）。证据必须逐字来自目标事件的用户原话，不能来自助手回复、旁支或其他事件，后端会校验，对不上则按钮不出现。只描述问题现象、不带因果的错误操作、未来计划或单纯操作经过时不要调用；用户只是认可你的解释不算实际尝试；解释概念、回答旧记录、回顾复盘时不要调用，除非用户明确要求保存这次回顾。调用后正文不要再问整理成日记还是经验，也不要让用户说整理。")
+    public String offerOrganize(
+            @ToolParam(description = "目标事件编号（系统备注里的事件 id）；不填表示当前主事件", required = false) Long targetEventId,
+            @ToolParam(description = "准入依据：CAUSE（明确原因）/ SOLUTION（实际解决尝试，失败也算）/ LESSON（明确收获）") String basis,
+            @ToolParam(description = "用户原话里证明具体问题/事件存在的连续片段（与原文逐字一致）", required = false) String problemEvidence,
+            @ToolParam(description = "用户原话里证明准入依据（原因/尝试/收获）的连续片段（与原文逐字一致）", required = false) String supportingEvidence) {
         organize = true;
-        return "已记下，可以请用户整理。";
+        admission = new OrganizeReady.Admission(targetEventId, basis, problemEvidence, supportingEvidence);
+        return "已记下，后端会校验证据来源。";
     }
 
     @Tool(name = "supplementKnowledge", description = "用户问概念或原理、要方法建议、描述还没做的计划并问做法、或问假设情境该怎么办，需要用你的知识写一段说明时调用。不要把说明说成用户自己的经历，也不要把你的建议写成他已经做过的事。正在采访的经历不要调用。")
@@ -140,6 +239,25 @@ public class TurnTools {
 
     public boolean offeredOrganize() {
         return organize;
+    }
+
+    /** bindEvent.segments 校验通过的片段（无片段标注时为空） */
+    public List<EventAttribution.Span> segments() {
+        return segments;
+    }
+
+    /** 模型是否尝试过片段切分（尝试失败时服务端据此记 PENDING，不回退整条 MAIN） */
+    public boolean segmentationAttempted() {
+        return segmentationAttempted;
+    }
+
+    public String segmentationError() {
+        return segmentationError;
+    }
+
+    /** offerOrganize 提交的结构化准入声明；未调用为 null */
+    public OrganizeReady.Admission admission() {
+        return admission;
     }
 
     /** bindEvent 标注的动作（MAIN / SIDEBAR / NEW / RESUME），未调用为 null */

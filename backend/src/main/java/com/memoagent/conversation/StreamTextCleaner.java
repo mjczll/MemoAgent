@@ -20,6 +20,14 @@ public final class StreamTextCleaner {
     private static final Pattern TOOL_TAG =
             Pattern.compile("<\\s*/?\\s*\\|?\\s*tool_call\\s*\\|?\\s*[^>]*>", Pattern.CASE_INSENSITIVE);
 
+    /**
+     * 模板标签残留（2026-12-16）：本地模型偶发把提示词里的 HTML 模板片段回显到正文末尾，
+     * 如 READY-008 实测出现的孤立的 {@code </blockquote>}。只清理常见排版/思考标签，避免误删正常尖括号内容。
+     */
+    private static final Pattern TEMPLATE_TAG =
+            Pattern.compile("<\\s*/?\\s*(?:blockquote|think|thinking|p|div|span|br|hr|strong|em|b|i|ul|ol|li)\\b[^>]*>",
+                    Pattern.CASE_INSENSITIVE);
+
     /** 判重取开头这么多字：太短容易误判，太长会漏掉改写过的复述。 */
     private static final int HEAD_LENGTH = 12;
 
@@ -29,12 +37,13 @@ public final class StreamTextCleaner {
     private StreamTextCleaner() {
     }
 
-    /** 整段收尾时调用：剥标记 + 去重复。 */
+    /** 整段收尾时调用：剥标记（工具标记 + 模板残留）+ 去重复。 */
     public static String clean(String text) {
         if (!StringUtils.hasText(text)) {
             return text;
         }
-        String stripped = TOOL_TAG.matcher(text).replaceAll("").strip();
+        String stripped = TOOL_TAG.matcher(text).replaceAll("");
+        stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("").strip();
         return dedupeRepeatedHead(stripped);
     }
 
@@ -43,7 +52,28 @@ public final class StreamTextCleaner {
         if (!StringUtils.hasText(chunk)) {
             return "";
         }
-        return TOOL_TAG.matcher(chunk).replaceAll("");
+        String stripped = TOOL_TAG.matcher(chunk).replaceAll("");
+        return TEMPLATE_TAG.matcher(stripped).replaceAll("");
+    }
+
+    /**
+     * 有效正文判断（2026-12-16）：纯空白、纯中文标点、纯英文标点、只有工具/模板标记的回复都不算正常回复；
+     * 至少含一个字母 / 数字 / 汉字（Character.isLetterOrDigit 覆盖 CJK 字母与数字）才算有效，
+     * 避免误删「嗯」「好」「1」这类简短但正常的回复。
+     */
+    public static boolean hasMeaningfulContent(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        String stripped = TOOL_TAG.matcher(text).replaceAll("");
+        stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("");
+        for (int i = 0; i < stripped.length(); i += 1) {
+            char c = stripped.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

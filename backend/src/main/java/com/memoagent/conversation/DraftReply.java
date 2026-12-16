@@ -36,6 +36,19 @@ public class DraftReply {
     private String solutionEvidence;
     private String lessonEvidence;
 
-    /** 原因确定性：CONFIRMED（默认）/ SUSPECTED / UNCERTAIN / REJECTED；非 CONFIRMED 时 cause 必须清空 */
+    /** 原因确定性：CONFIRMED / SUSPECTED / UNCERTAIN / REJECTED；缺失按 UNCERTAIN 处理，非 CONFIRMED 时 cause 必须清空 */
     private String causeCertainty;
+
+    /**
+     * 正文事实声明（2026-12-16）：按正文叙述顺序给出 [{text, evidence}]。
+     * 每条 evidence 必须来自目标事件用户原话片段；后端只保留通过来源校验的声明并据此生成最终正文，
+     * 全部无效时正文回退为目标事件用户原话（不使用未经校验的模型正文）。
+     */
+    private List<ContentClaim> contentClaims = new ArrayList<>();
+
+    /** 结果确定性：RESOLVED / REPORTED / UNCERTAIN / UNRESOLVED / UNKNOWN；保留用户表达的不确定程度 */
+    private String resultStatus;
+
+    /** 结果证据：目标事件用户原话中支撑 resultStatus 的连续片段 */
+    private String resultEvidence;
 }
