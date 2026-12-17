@@ -496,6 +496,7 @@ public class ConversationServiceImpl implements ConversationService {
         final List<String> keywords;
         final StringBuilder visible = new StringBuilder();
         final StringBuilder published = new StringBuilder();
+        boolean interviewPreview;
         final com.memoagent.conversation.PublicReplyFilter outputFilter = new com.memoagent.conversation.PublicReplyFilter();
         final AtomicReference<Disposable> subscription = new AtomicReference<>();
         final AtomicBoolean finished = new AtomicBoolean(false);
@@ -613,18 +614,22 @@ public class ConversationServiceImpl implements ConversationService {
                             // visible 保留原始内容，收尾时统一清洗；推到前端的先剥掉工具标记
                             turn.visible.append(token);
                             String safe = StreamTextCleaner.cleanChunk(turn.outputFilter.push(token));
+                            if (turn.interviewPreview || turn.finished.get()) return;
+                            if (TurnSanitizer.INTERVIEW.equals(turn.tools.kind())) {
+                                if (token.indexOf('？') >= 0 || token.indexOf('?') >= 0) {
+                                    String question = com.memoagent.conversation.InterviewReplyPolicy.previewQuestion(
+                                            turn.visible.toString(), turn.userText, lastInterviewReply(conversation));
+                                    if (question != null && !turn.finished.get()) {
+                                        turn.interviewPreview = true;
+                                        publishChunk(turn, question);
+                                    }
+                                }
+                                return;
+                            }
                             if (!StringUtils.hasText(safe)) {
                                 return;
                             }
-                            if (TurnSanitizer.INTERVIEW.equals(turn.tools.kind())) return;
-                            turn.published.append(safe);
-                            // 先进缓冲再推送：Redis 里的进度永远不落后于客户端收到的
-                            if (buffered) {
-                                buffer.append(conversation.getId(), turnId, safe);
-                            }
-                            if (!turn.clientGone.get() && !emitVisible(emitter, safe)) {
-                                turn.clientGone.set(true);
-                            }
+                            publishChunk(turn, safe);
                         },
                         error -> {
                             if (turn.finished.get()) {
@@ -826,6 +831,13 @@ public class ConversationServiceImpl implements ConversationService {
         return detail(conversation);
     }
 
+    private void publishChunk(ActiveTurn turn, String text) {
+        turn.published.append(text);
+        // 先写续播缓冲再推送，已收到的片段数可直接作为 Redis 续播偏移量。
+        if (turn.buffered) buffer.append(turn.conversation.getId(), turn.turnId, text);
+        if (!turn.clientGone.get() && !emitVisible(turn.emitter, text)) turn.clientGone.set(true);
+    }
+
     private boolean emitVisible(SseEmitter emitter, String text) {
         if (!StringUtils.hasText(text)) {
             return true;
@@ -846,12 +858,8 @@ public class ConversationServiceImpl implements ConversationService {
         Conversation conversation = turn.conversation;
         try {
             String tail = StreamTextCleaner.cleanChunk(turn.outputFilter.finish());
-            if (!stopped && !TurnSanitizer.INTERVIEW.equals(turn.tools.kind()) && StringUtils.hasText(tail)) {
-                turn.published.append(tail);
-                if (turn.buffered) {
-                    buffer.append(conversation.getId(), turn.turnId, tail);
-                }
-                if (!turn.clientGone.get()) emitVisible(emitter, tail);
+            if (!stopped && !turn.interviewPreview && !TurnSanitizer.INTERVIEW.equals(turn.tools.kind()) && StringUtils.hasText(tail)) {
+                publishChunk(turn, tail);
             }
             String text = StreamTextCleaner.clean((stopped ? turn.published : turn.visible).toString().strip());
             if (stopped && !StreamTextCleaner.hasMeaningfulContent(text)) {
@@ -935,8 +943,8 @@ public class ConversationServiceImpl implements ConversationService {
                             materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation),
                             mentionOrganize(payload));
                 }
-                if (turn.buffered) buffer.append(conversation.getId(), turn.turnId, text);
-                if (!turn.clientGone.get()) emitVisible(emitter, text);
+                // 已展示的追问由 done 中的最终消息统一核对，避免把修订文案拼进同一个气泡。
+                if (!turn.interviewPreview) publishChunk(turn, text);
             }
             insertMessage(conversation.getId(), ASSISTANT, kind, text, payload, attribution.eventId(), attribution.role());
             touch(conversation);

@@ -41,20 +41,39 @@ public final class InterviewReplyPolicy {
         }
         String clean = StreamTextCleaner.clean(text);
         if (TurnSanitizer.INVALID_REPLY_TEXT.equals(clean)) return clean;
+        String question = firstQuestion(clean, chinese);
+        if (question != null) return avoidRepeat(question, previousQuestion, chinese);
+        if (ready) return avoidRepeat(chinese ? "你最早是在什么环节发现问题的？"
+                : "When did you first notice the problem?", previousQuestion, chinese);
+        boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
+        if ((reason != null && reason.contains("具体问题")) || actionOnly) return avoidRepeat(chinese ? "这次具体遇到了什么问题？" : "What specific problem did you encounter?", previousQuestion, chinese);
+        return avoidRepeat(chinese ? "你当时做过哪些具体排查或处理？" : "What did you try to investigate or address it?", previousQuestion, chinese);
+    }
+
+    public static String previewQuestion(String text, String userText, String previousQuestion) {
+        if (closing(userText) || OrganizeReady.explicit(userText)) return null;
+        int end = Math.max(text.lastIndexOf('？'), text.lastIndexOf('?'));
+        if (end < 0) return null;
+        String clean = StreamTextCleaner.clean(text.substring(0, end + 1));
+        if (!clean.endsWith("？") && !clean.endsWith("?")) return null;
+        String question = firstQuestion(clean, clean.endsWith("？"));
+        if (question == null || !question.equals(avoidRepeat(question, previousQuestion, clean.endsWith("？")))) {
+            return null;
+        }
+        return question;
+    }
+
+    private static String firstQuestion(String clean, boolean chinese) {
         for (String sentence : clean.split("[。！？!?\\r\\n]+")) {
             String candidate = sentence.strip();
             if (!QUESTION.matcher(candidate).find() || ORGANIZE_INVITATION.matcher(candidate).find()
                     || candidate.matches("(?s).*(?:不清楚|不知道|未确认|不确定).*")) continue;
             // 已进入疑问的分句之后不再附加第二个问题。
             for (String clause : candidate.split("[，,；;、]|或者|还是|以及")) {
-                if (QUESTION.matcher(clause.strip()).find()) return avoidRepeat(clause.strip() + (chinese ? "？" : "?"), previousQuestion, chinese);
+                if (QUESTION.matcher(clause.strip()).find()) return clause.strip() + (chinese ? "？" : "?");
             }
         }
-        if (ready) return avoidRepeat(chinese ? "你最早是在什么环节发现问题的？"
-                : "When did you first notice the problem?", previousQuestion, chinese);
-        boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
-        if ((reason != null && reason.contains("具体问题")) || actionOnly) return avoidRepeat(chinese ? "这次具体遇到了什么问题？" : "What specific problem did you encounter?", previousQuestion, chinese);
-        return avoidRepeat(chinese ? "你当时做过哪些具体排查或处理？" : "What did you try to investigate or address it?", previousQuestion, chinese);
+        return null;
     }
 
     private static String avoidRepeat(String question, String previous, boolean chinese) {
