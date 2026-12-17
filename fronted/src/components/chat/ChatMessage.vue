@@ -12,8 +12,10 @@
       <div class="bubble" :class="{ 'bubble--slim': typing || slim }">
         <!-- 正在流式生成（发送或重新生成）时，原地显示思考动画 -->
         <div v-if="typing" class="typing"><i /><i /><i /><span class="faint" role="status">{{ typingLabel || "正在思考…" }}</span></div>
-        <MarkdownView v-else-if="markdown && message.role !== 'user'" :text="message.text" />
-        <template v-else>{{ message.text }}</template>
+        <slot v-else name="body">
+          <MarkdownView v-if="markdown && message.role !== 'user'" :text="message.text" />
+          <template v-else>{{ message.text }}</template>
+        </slot>
       </div>
       <slot />
       <div v-if="showActions" class="msg-actions">

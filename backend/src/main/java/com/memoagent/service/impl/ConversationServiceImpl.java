@@ -634,7 +634,8 @@ public class ConversationServiceImpl implements ConversationService {
                             String safe = StreamTextCleaner.cleanChunk(turn.outputFilter.push(token));
                             if (turn.interviewPreview || turn.finished.get()) return;
                             if (TurnSanitizer.INTERVIEW.equals(turn.tools.kind())) {
-                                if (token.indexOf('？') >= 0 || token.indexOf('?') >= 0) {
+                                if (!Boolean.TRUE.equals(turn.tools.interviewEnded())
+                                        && (token.indexOf('？') >= 0 || token.indexOf('?') >= 0)) {
                                     String question = com.memoagent.conversation.InterviewReplyPolicy.previewQuestion(
                                             turn.visible.toString(), turn.userText, lastInterviewReply(conversation));
                                     if (question != null && !turn.finished.get()) {
@@ -724,6 +725,7 @@ public class ConversationServiceImpl implements ConversationService {
                 draft.getContentClaims().size(), reply == null || reply.getContentClaims() == null ? 0 : reply.getContentClaims().size(),
                 draft.getCauseCertainty(), draft.getResultStatus());
         draft.setEventId(targetEventId);
+        draft.setPreviewAfterMessageId(draftPreviewAnchor(history));
         draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
@@ -749,11 +751,19 @@ public class ConversationServiceImpl implements ConversationService {
             throw BusinessException.badRequest("复盘草稿没有生成，请再试一次");
         }
         StoredDraft draft = DraftSanitizer.sanitizeReview(reply, reviewText);
+        draft.setPreviewAfterMessageId(draftPreviewAnchor(messages(conversation.getId())));
         conversation.setDraftJson(writeJson(draft));
         conversation.setStatus(DRAFTED);
         touch(conversation);
         todoStreamService.notifyAfterCommit();
         return detail(conversation);
+    }
+
+    private Long draftPreviewAnchor(List<ConversationMessage> history) {
+        for (ConversationMessage message : history.reversed()) {
+            if (ASSISTANT.equals(message.getRole())) return message.getId();
+        }
+        return null;
     }
 
     /**
@@ -841,16 +851,17 @@ public class ConversationServiceImpl implements ConversationService {
         turn.payload().setReadyBasis(evaluation.basis());
         turn.payload().setReadyTargetEventId(evaluation.targetEventId());
         turn.payload().setReadyFailureReason(evaluation.reason());
-        if (meaningful && !attribution.pending() && TurnSanitizer.INTERVIEW.equals(turn.kind())) {
-            markOrganizeSuggestion(conversation, text, turn.payload());
+        if (meaningful && !attribution.pending()) {
+            markOrganizeSuggestion(conversation, text, turn.payload(), outcome.interviewEnded());
         }
         String publicText = TurnSanitizer.INTERVIEW.equals(turn.kind()) && meaningful && !attribution.pending()
                 ? com.memoagent.conversation.InterviewReplyPolicy.finish(turn.text(), evaluation.ready(), evaluation.reason(),
                         text, materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation),
-                        mentionOrganize(turn.payload()))
+                        mentionOrganize(turn.payload()), outcome.interviewEnded())
                 : StreamTextCleaner.clean(turn.text());
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
-                attribution.pending() ? "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。" : publicText, turn.payload(), attribution.eventId(), attribution.role());
+                attribution.pending() ? "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。" : publicText,
+                turn.payload(), turn.payload().isOrganizeSuggested() ? conversation.getCurrentEventId() : attribution.eventId(), attribution.role());
         if (DRAFTED.equals(conversation.getStatus())) {
             conversation.setStatus(ACTIVE);
         }
@@ -968,18 +979,21 @@ public class ConversationServiceImpl implements ConversationService {
                 payload.setReady(false);
                 payload.setReadyFailureReason("事件归属待确认");
             }
+            if (!stopped && !failed && meaningful && !attribution.pending()) {
+                markOrganizeSuggestion(conversation, turn.userText, payload, turn.tools.interviewEnded());
+            }
             if (TurnSanitizer.INTERVIEW.equals(kind) && !stopped) {
                 if (!failed && meaningful && !attribution.pending()) {
-                    markOrganizeSuggestion(conversation, turn.userText, payload);
                     text = com.memoagent.conversation.InterviewReplyPolicy.finish(text, payload.isReady(),
                             payload.getReadyFailureReason(), turn.userText,
                             materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation),
-                            mentionOrganize(payload));
+                            mentionOrganize(payload), turn.tools.interviewEnded());
                 }
                 // 已展示的追问由 done 中的最终消息统一核对，避免把修订文案拼进同一个气泡。
                 if (!turn.interviewPreview) publishChunk(turn, text);
             }
-            insertMessage(conversation.getId(), ASSISTANT, kind, text, payload, attribution.eventId(), attribution.role());
+            insertMessage(conversation.getId(), ASSISTANT, kind, text, payload,
+                    payload.isOrganizeSuggested() ? conversation.getCurrentEventId() : attribution.eventId(), attribution.role());
             touch(conversation);
             offerTitle(conversation);
             if (!turn.clientGone.get()) {
@@ -1035,7 +1049,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private record TurnOutcome(TurnSanitizer.SanitizedTurn turn, String eventAction, Long eventEventId,
-                               List<EventSegmentSpec> segments, OrganizeReady.Admission admission) {
+                               List<EventSegmentSpec> segments, OrganizeReady.Admission admission, Boolean interviewEnded) {
     }
 
     private TurnOutcome produceTurn(Long conversationId, String text, List<RecallHit> hits) {
@@ -1043,7 +1057,7 @@ public class ConversationServiceImpl implements ConversationService {
             TurnReply reply = new TurnReply();
             reply.setKind(TurnSanitizer.INTERVIEW);
             reply.setText(ConversationPrompts.unavailableText());
-            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null);
+            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null, null);
         }
         try {
             TurnReply reply = conversationModel.reply(turnPrompt(conversationId, text, hits));
@@ -1053,13 +1067,13 @@ public class ConversationServiceImpl implements ConversationService {
                     ? new OrganizeReady.Admission(reply.getReadyTargetEventId(), reply.getReadyBasis(),
                     reply.getReadyProblemEvidence(), reply.getReadySupportingEvidence())
                     : null;
-            return new TurnOutcome(turn, reply.getEventAction(), reply.getEventEventId(), segments, admission);
+            return new TurnOutcome(turn, reply.getEventAction(), reply.getEventEventId(), segments, admission, reply.getInterviewEnded());
         } catch (RuntimeException exception) {
             log.warn("Conversation model failed", exception);
             TurnReply reply = new TurnReply();
             reply.setKind(TurnSanitizer.INTERVIEW);
             reply.setText("这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。");
-            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null);
+            return new TurnOutcome(TurnSanitizer.finish(reply, List.of()), null, null, List.of(), null, null);
         }
     }
 
@@ -1798,9 +1812,9 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload) {
+    private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload, Boolean modelEnded) {
         Long eventId = conversation.getCurrentEventId();
-        if (eventId == null || !com.memoagent.conversation.InterviewReplyPolicy.naturalEnd(userText)) {
+        if (eventId == null || !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded)) {
             return;
         }
         boolean interviewed = false;

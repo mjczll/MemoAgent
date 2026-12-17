@@ -71,6 +71,9 @@ public class StoredDraft {
     /** 目标事件 id（事件边界）：草稿素材来自该事件的用户原话；null = 历史对话（全量素材） */
     private Long eventId;
 
+    /** 生成草稿时最后一条助手消息，供对话中的草稿预览定位。 */
+    private Long previewAfterMessageId;
+
     /** 整理时判出的知识候选，用户在草稿页勾选后才写入知识库。 */
     private List<StoredKnowledgeCandidate> knowledgeCandidates = new ArrayList<>();
 }

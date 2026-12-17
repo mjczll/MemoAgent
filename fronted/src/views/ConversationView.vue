@@ -19,8 +19,22 @@
           <template v-if="store.loadingOlder">正在载入更早的消息…</template>
           <button v-else type="button" class="link-btn sm" @click="loadOlder">载入更早的消息</button>
         </div>
-        <template v-for="message in messages" :key="message.id">
-          <div v-if="editingId === message.id" class="edit-box">
+        <template v-for="message in threadEntries" :key="message.id">
+          <ChatMessage v-if="'draftPreview' in message" :message="message">
+            <template #body>
+              <div class="draft-bubble">
+                <span class="faint small">{{ message.saved ? "已保存的日记" : "草稿预览" }}</span>
+                <b>{{ message.draftPreview.title || "整理草稿" }}</b>
+                <p v-if="message.draftPreview.summary || message.draftPreview.content" class="choice-summary">
+                  {{ message.draftPreview.summary || message.draftPreview.content }}
+                </p>
+                <RouterLink v-if="message.to" class="btn sm primary" :to="message.to">
+                  {{ message.saved ? "打开日记" : "打开草稿" }}
+                </RouterLink>
+              </div>
+            </template>
+          </ChatMessage>
+          <div v-else-if="editingId === message.id" class="edit-box">
             <textarea
               v-model="editingText"
               rows="2"
@@ -100,27 +114,15 @@
           @cancel="cancelRecordChange"
           @saved="finishRecordChange"
         />
-        <section v-else-if="draftPreview || canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
-          <template v-if="draftPreview">
+        <section v-else-if="canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
             <div class="choice-copy">
-              <b>{{ draftPreview.title || "整理草稿" }}</b>
-              <p v-if="draftPreview.summary || draftPreview.content" class="choice-summary">{{ draftPreview.summary || draftPreview.content }}</p>
-            </div>
-            <div class="choice-actions">
-              <button type="button" class="btn sm" @click="hideDraftPreview">稍后查看</button>
-              <button type="button" class="btn sm primary" @click="openDraftPreview">打开草稿</button>
-            </div>
-          </template>
-          <template v-else>
-            <div class="choice-copy">
-              <b>{{ drafting ? "正在整理草稿…" : store.current?.draft ? "要查看这份草稿吗？" : "要整理这次的内容吗？" }}</b>
+              <b>{{ drafting ? "正在整理草稿…" : "要整理这次的内容吗？" }}</b>
               <p v-if="!drafting">可以继续聊，也可以先看看整理后的内容。</p>
             </div>
             <div class="choice-actions" v-if="!drafting">
               <button type="button" class="btn sm" @click="dismissDraftChoice">继续聊</button>
-              <button type="button" class="btn sm primary" @click="organize">{{ store.current?.draft ? "查看预览" : "生成草稿" }}</button>
+              <button type="button" class="btn sm primary" @click="organize">生成草稿</button>
             </div>
-          </template>
         </section>
         <div v-if="isCommitted" class="row" style="justify-content: center; gap: 10px; padding: 8px 0">
           <button v-if="store.current?.committedDiaryId" type="button" class="btn sm"
@@ -211,7 +213,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { isAbortError } from "@/api/conversation";
-import type { ConversationDraft, ConversationMessage, ConversationRef } from "@/api/conversation";
+import type { ConversationMessage, ConversationRef } from "@/api/conversation";
 
 import RecordChangeChoice from "@/components/chat/RecordChangeChoice.vue";
 import { detectRecordChange, type RecordChangeIntent } from "@/api/recordChange";
@@ -232,7 +234,6 @@ const input = ref("");
 const starting = ref(false);
 const composerRef = ref<HTMLTextAreaElement | null>(null);
 const drafting = ref(false);
-const draftPreview = ref<ConversationDraft | null>(null);
 const dismissedDraftChoices = new Set<string>();
 const recordChange = ref<RecordChangeIntent | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
@@ -324,6 +325,29 @@ const messages = computed(() =>
     })),
 );
 
+const threadEntries = computed(() => {
+  const current = store.current;
+  const draft = current?.draft;
+  if (!current || !draft) return messages.value;
+  const saved = current.status === "committed";
+  if (saved && !current.committedDiaryId) return messages.value;
+  const anchor = draft.previewAfterMessageId;
+  const index = anchor == null
+    ? messages.value.findLastIndex((message) => message.payload?.organizeSuggested || message.payload?.readyBasis === "EXPLICIT")
+    : messages.value.findIndex((message) => message.id === anchor);
+  // 历史分页尚未加载锚点时，把卡片显示在已加载的消息之前。
+  const insertion = index >= 0 ? index + 1 : anchor == null ? messages.value.length : 0;
+  const preview = {
+    id: `draft-${current.id}`,
+    role: "ai" as const,
+    text: "",
+    draftPreview: draft,
+    saved,
+    to: saved ? `/diaries/${current.committedDiaryId}/edit` : `/diaries/draft/${current.id}`,
+  };
+  return [...messages.value.slice(0, insertion), preview, ...messages.value.slice(insertion)];
+});
+
 const draftChoiceKey = computed(() => {
   const current = store.current;
   const latest = current?.messages[current.messages.length - 1];
@@ -332,7 +356,7 @@ const draftChoiceKey = computed(() => {
 const dismissedChoice = ref("");
 const canDraft = computed(() => {
   const current = store.current;
-  if (!current || current.status === "committed" || store.sending
+  if (!current || current.draft || current.status === "committed" || store.sending
     || dismissedChoice.value === draftChoiceKey.value || dismissedDraftChoices.has(draftChoiceKey.value)) return false;
   const latest = current.messages[current.messages.length - 1];
   return latest?.role === "assistant" && Boolean(latest.payload?.organizeSuggested
@@ -589,28 +613,12 @@ function dismissDraftChoice() {
   }
 }
 
-function hideDraftPreview() {
-  draftPreview.value = null;
-  dismissDraftChoice();
-}
-
-function openDraftPreview() {
-  if (draftPreview.value && store.current) router.push(`/diaries/draft/${store.current.id}`);
-}
-
 async function organize() {
   const current = store.current;
-  if (!current || store.sending || drafting.value) return;
-  if (current.draft) {
-    draftPreview.value = current.draft;
-    return;
-  }
+  if (!current || current.draft || store.sending || drafting.value) return;
   drafting.value = true;
   try {
-    const detail = await store.draft();
-    if (detail?.id === current.id && store.current?.id === current.id) {
-      draftPreview.value = detail.draft ?? null;
-    }
+    await store.draft();
   } catch (error) {
     ui.toast(errorMessage(error, "整理失败"), "error");
   } finally {
@@ -619,7 +627,6 @@ async function organize() {
 }
 
 watch(() => route.fullPath, () => {
-  draftPreview.value = null;
   recordChange.value = null;
 });
 
@@ -657,7 +664,8 @@ watch(
 );
 
 watch(
-  () => (store.current?.messages ?? []).map((item) => item.text).join("\n").length,
+  [() => (store.current?.messages ?? []).map((item) => item.text).join("\n").length,
+    () => Boolean(store.current?.draft)],
   async () => {
     await nextTick();
     const el = scrollRef.value;
@@ -871,6 +879,9 @@ function syncViewportHeight(): void {
 .choice-copy { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .choice-copy p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; }
 .choice-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.draft-bubble { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.draft-bubble p { margin: 0; color: var(--ink-2); }
+.draft-bubble .btn { justify-self: start; margin-top: 4px; }
 .choice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 
 .thread-dock .composer {

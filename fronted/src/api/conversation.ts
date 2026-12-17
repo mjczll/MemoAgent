@@ -47,6 +47,7 @@ export interface ConversationMessage {
 }
 
 export interface ConversationDraft {
+  previewAfterMessageId?: number | null;
   diaryOnly?: boolean;
   experienceEligible?: boolean;
   incident: boolean;

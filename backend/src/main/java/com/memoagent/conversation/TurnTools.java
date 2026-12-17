@@ -183,7 +183,19 @@ public class TurnTools {
         return "已记下事件归属。";
     }
 
-    @Tool(name = "offerOrganize", description = "整理准入触发。只要用户这句已经给出：具体问题（现象）+ 至少一项（明确原因 CAUSE / 实际解决尝试 SOLUTION，失败也算 / 明确经验收获 LESSON），或明确说帮我整理、就这些，本轮必须立即调用本工具结束采访，禁止再追问时间、场景、日志、指标、验证等次要信息。参数：basis=CAUSE/SOLUTION/LESSON（用户明确命令整理时 EXPLICIT）；problemEvidence=用户原话中证明问题的连续片段；supportingEvidence=用户原话中证明原因/尝试/收获的连续片段（与 problemEvidence 不同，且两条都逐字来自本事件用户原话，后端会校验）。targetEventId 通常不用填（默认当前主事件）；只有整理的不是当前事件时才填系统备注里的编号，不知道编号就不要填、绝不编造。只描述问题现象且无原因/尝试/收获、未来计划、单纯操作经过、认可你的解释，都不是准入，不要调用。调用后正文只留一两句确认。")
+    private Boolean interviewEnded;
+
+    @Tool(name = "reportInterviewEnd", description = "根据当前事件的对话上下文判断用户是否结束本次采访。继续叙述、询问建议、单纯认可或提到未来计划时填 false；已表达当前话题暂告一段落时填 true。此工具不请求整理或保存。")
+    public String reportInterviewEnd(@ToolParam(description = "用户是否结束本次采访") boolean ended) {
+        interviewEnded = ended;
+        return "已接收本轮采访状态。";
+    }
+
+    public Boolean interviewEnded() {
+        return interviewEnded;
+    }
+
+    @Tool(name = "offerOrganize", description = "提交整理准入证据。具体问题加上明确原因、实际尝试或明确收获时提交对应依据；用户明确委托整理时提交 EXPLICIT。准入只表示具备素材，采访是否收尾由 reportInterviewEnd 表示。证据必须来自目标事件用户原话。")
     public String offerOrganize(
             @ToolParam(description = "目标事件编号；通常省略（=当前主事件）；只有整理其他事件时才填系统备注里的编号，不要编造", required = false) Long targetEventId,
             @ToolParam(description = "准入依据：CAUSE（明确原因）/ SOLUTION（实际尝试，失败也算）/ LESSON（明确收获）；用户明确命令整理时填 EXPLICIT") String basis,

@@ -5,13 +5,14 @@ import java.util.regex.Pattern;
 
 /** 只约束采访的公开正文，不负责语义准入或事件归属。 */
 public final class InterviewReplyPolicy {
-    private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|[吗么]$|^(?:what|when|where|why|how|which|did|could|can|is|was|were|had|has)\\b");
+    private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|多久|[吗么]$|^(?:what|when|where|why|how|which|did|could|can|is|was|were|had|has)\\b");
     private static final Pattern ORGANIZE_INVITATION = Pattern.compile("(?i)整理|生成草稿|(?:organi[sz]e|draft)\\b");
     private static final Pattern FILLER = Pattern.compile(
-            "(?i)^(?:好的|好|嗯|明白了|原来如此|[^。！？!?]{0,24}记下了|got it|understood|i (?:have )?noted that)[。.!！\\s]*$");
+            "(?i)^(?:好的|好|嗯|明白了|原来如此|[^。！？!?]{0,24}记下了|[^。！？!?]*这些都对上了|got it|understood|i (?:have )?noted that)[。.!！\\s]*$");
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[。！？!?\\r\\n])|(?<=\\.)(?=\\s|$)");
     private static final Pattern CLOSING = Pattern.compile("(?i)^(?:好的[，,\\s]*)?(?:不想聊了|不想说了|先到这里|先这样|没有更多(?:了)?|stop for now|let\'s stop here)[。.!！\\s]*$");
-    private static final Pattern NATURAL_END = Pattern.compile("^(?:今天)?先(?:聊)?到这里[。！!\\s]*$");
+    private static final Pattern NATURAL_END = Pattern.compile(
+            "^(?:(?:今天)?先(?:聊)?到这里|(?:好(?:的)?[，,\\s]*)?(?:我)?(?:改天|过几天|回头|等有空)再(?:搞|弄|做|试(?:试|试看|一次)?))[。！!\\s]*$");
     private InterviewReplyPolicy() { }
 
     public static boolean naturalEnd(String userText) {
@@ -33,16 +34,37 @@ public final class InterviewReplyPolicy {
 
     public static String finish(String text, boolean ready, String reason, String userText,
                                 List<String> material, String previousQuestion, boolean mentionOrganize) {
+        return finish(text, ready, reason, userText, material, previousQuestion, mentionOrganize, null);
+    }
+
+    public static boolean interviewEnded(String userText, Boolean modelEnded) {
+        return !OrganizeReady.declinesOrganize(userText)
+                && (modelEnded == null ? naturalEnd(userText) : modelEnded);
+    }
+
+    public static String finish(String text, boolean ready, String reason, String userText,
+                                List<String> material, String previousQuestion, boolean mentionOrganize, Boolean modelEnded) {
         boolean chinese = userText == null || userText.isBlank() || userText.matches("(?s).*[\\p{IsHan}].*");
         if (mentionOrganize) {
             return chinese ? "这段可以整理成草稿，之后还可以补充。"
                     : "You can organize this into a draft and add to it later.";
         }
-        if (closing(userText)) return chinese ? "好的，这次先记到这里。" : "We can leave it here for now.";
+        if (interviewEnded(userText, modelEnded) || (closing(userText) && !naturalEnd(userText))) {
+            return chinese ? "好的，这次先记到这里。" : "We can leave it here for now.";
+        }
         String clean = StreamTextCleaner.clean(text);
         if (TurnSanitizer.INVALID_REPLY_TEXT.equals(clean)) return clean;
-        String reply = interviewText(clean, chinese, previousQuestion, false);
+        String reply = interviewText(clean, chinese, previousQuestion, userText, false);
+        boolean opening = !ready && (previousQuestion == null || previousQuestion.isBlank())
+                && material != null && material.size() == 1;
+        if (opening && reply != null && !reply.endsWith("？") && !reply.endsWith("?")) {
+            return chinese ? "出现这个情况前，你是怎么做的？" : "What did you do before this happened?";
+        }
         if (reply != null) return reply;
+        if (isRestatement(clean, userText)) {
+            return avoidRepeat(chinese ? "从开始到结束，大概用了多久？" : "Roughly how long did it take?",
+                    previousQuestion, chinese);
+        }
         if (ready) return avoidRepeat(chinese ? "你最早是在什么环节发现问题的？"
                 : "When did you first notice the problem?", previousQuestion, chinese);
         boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
@@ -56,17 +78,19 @@ public final class InterviewReplyPolicy {
         if (end < 0) return null;
         String clean = StreamTextCleaner.clean(text.substring(0, end + 1));
         if (!clean.endsWith("？") && !clean.endsWith("?")) return null;
-        return interviewText(clean, clean.endsWith("？"), previousQuestion, true);
+        return interviewText(clean, clean.endsWith("？"), previousQuestion, userText, true);
     }
 
-    private static String interviewText(String clean, boolean chinese, String previousQuestion, boolean preview) {
+    private static String interviewText(String clean, boolean chinese, String previousQuestion, String userText, boolean preview) {
         String observation = null;
         for (String sentence : SENTENCE_END.split(clean)) {
             String candidate = sentence.strip();
             if (candidate.isEmpty() || ORGANIZE_INVITATION.matcher(candidate).find()) continue;
             boolean questionMark = candidate.endsWith("？") || candidate.endsWith("?");
             if (!questionMark && candidate.matches("(?s).*[。.!！]$")) {
-                if (observation == null && !FILLER.matcher(candidate).matches()) observation = candidate;
+                if (observation == null && !FILLER.matcher(candidate).matches() && !isRestatement(candidate, userText)) {
+                    observation = candidate;
+                }
                 continue;
             }
             if (!QUESTION.matcher(candidate.replaceFirst("[？?]$", "")).find()
@@ -81,6 +105,17 @@ public final class InterviewReplyPolicy {
             }
         }
         return preview ? null : observation;
+    }
+
+    private static boolean isRestatement(String observation, String userText) {
+        if (userText == null || observation == null) return false;
+        String candidate = observation.replaceAll("[^\\p{IsHan}]|[我你也就了的]", "");
+        String source = userText.replaceAll("[^\\p{IsHan}]|[我你也就了的]", "");
+        if (candidate.length() < 8 || source.length() < 8) return false;
+        long shared = candidate.chars().filter(c -> source.indexOf(c) >= 0).count();
+        long phrases = java.util.stream.IntStream.range(0, candidate.length() - 2)
+                .filter(i -> source.contains(candidate.substring(i, i + 3))).count();
+        return shared * 4 >= candidate.length() * 3L && phrases >= 2;
     }
 
     private static String avoidRepeat(String question, String previous, boolean chinese) {
