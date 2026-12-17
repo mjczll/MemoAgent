@@ -5,7 +5,8 @@ import java.util.regex.Pattern;
 
 /** 只约束采访的公开正文，不负责语义准入或事件归属。 */
 public final class InterviewReplyPolicy {
-    private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|^(?:what|when|where|why|how|which|did|could|can|is|was)\\b");
+    private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|[吗么]$|^(?:what|when|where|why|how|which|did|could|can|is|was|were|had|has)\\b");
+    private static final Pattern ORGANIZE_INVITATION = Pattern.compile("(?i)整理|生成草稿|(?:organi[sz]e|draft)\\b");
     private static final Pattern CLOSING = Pattern.compile("(?i)^(?:好的[，,\\s]*)?(?:不想聊了|不想说了|先到这里|先这样|没有更多(?:了)?|stop for now|let\'s stop here)[。.!！\\s]*$");
     private static final Pattern NATURAL_END = Pattern.compile("^(?:今天)?先(?:聊)?到这里[。！!\\s]*$");
     private InterviewReplyPolicy() { }
@@ -42,14 +43,15 @@ public final class InterviewReplyPolicy {
         if (TurnSanitizer.INVALID_REPLY_TEXT.equals(clean)) return clean;
         for (String sentence : clean.split("[。！？!?\\r\\n]+")) {
             String candidate = sentence.strip();
-            if (!QUESTION.matcher(candidate).find()
+            if (!QUESTION.matcher(candidate).find() || ORGANIZE_INVITATION.matcher(candidate).find()
                     || candidate.matches("(?s).*(?:不清楚|不知道|未确认|不确定).*")) continue;
             // 已进入疑问的分句之后不再附加第二个问题。
             for (String clause : candidate.split("[，,；;、]|或者|还是|以及")) {
                 if (QUESTION.matcher(clause.strip()).find()) return avoidRepeat(clause.strip() + (chinese ? "？" : "?"), previousQuestion, chinese);
             }
         }
-        if (ready) return chinese ? "这部分我记下了。" : "I have noted that.";
+        if (ready) return avoidRepeat(chinese ? "你最早是在什么环节发现问题的？"
+                : "When did you first notice the problem?", previousQuestion, chinese);
         boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
         if ((reason != null && reason.contains("具体问题")) || actionOnly) return avoidRepeat(chinese ? "这次具体遇到了什么问题？" : "What specific problem did you encounter?", previousQuestion, chinese);
         return avoidRepeat(chinese ? "你当时做过哪些具体排查或处理？" : "What did you try to investigate or address it?", previousQuestion, chinese);
@@ -65,7 +67,7 @@ public final class InterviewReplyPolicy {
     }
 
     private static String axis(String text) {
-        if (text.matches("(?is).*(?:什么时间|什么时候|哪个时候|什么场景|哪个场景|什么情况|哪个接口|哪个功能|哪个服务|何时|\\bwhen\\b|\\bwhere\\b|which endpoint).*")) return "SCENE";
+        if (text.matches("(?is).*(?:什么时间|什么时候|哪个时候|什么环节|哪个环节|什么场景|哪个场景|什么情况|哪个接口|哪个功能|哪个服务|何时|\\bwhen\\b|\\bwhere\\b|which endpoint).*")) return "SCENE";
         if (text.matches("(?is).*(?:排查|处理|尝试|改动|调整|investigate|try|tried|change).*") ) return "ACTION";
         if (text.matches("(?is).*(?:日志|监控|报错|发现|观察|logs|errors|notice|discover).*") ) return "EVIDENCE";
         if (text.matches("(?is).*(?:原因|怀疑|为什么|cause|why).*") ) return "CAUSE";

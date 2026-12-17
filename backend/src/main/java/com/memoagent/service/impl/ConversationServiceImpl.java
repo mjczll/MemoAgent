@@ -877,9 +877,9 @@ public class ConversationServiceImpl implements ConversationService {
                 if (!meaningful) {
                     if (turn.tools.offeredOrganize()) {
                         // 工具调用成功（结构化 offerOrganize 已提交，后端仍会做证据/目标事件校验）但模型没写可见正文：
-                        // 保留这次已验证的准入，补一句确定性的确认回复，不丢弃整理机会
-                        log.info("[turn] offerOrganize 已调用但可见正文为空，补确定性确认回复 admission={}", turn.tools.admission());
-                        text = "好的，我记下了。";
+                        // 保留准入证据，由采访策略根据本轮状态补足正文。
+                        log.info("[turn] offerOrganize 已调用但可见正文为空，交由采访策略补足");
+                        text = "";
                         meaningful = true;
                     } else {
                         // 无效回复（纯空白 / 纯中文标点 / 纯英文标点 / 只有标记）：不落成正常采访结果，
