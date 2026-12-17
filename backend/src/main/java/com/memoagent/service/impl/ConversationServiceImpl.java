@@ -662,8 +662,9 @@ public class ConversationServiceImpl implements ConversationService {
         Long targetEventId = conversation.getCurrentEventId();
         List<ConversationMessage> history = messages(conversation.getId());
         List<ConversationMessageSegment> segments = eventStore.segments(conversation.getId());
-        Long latestUserId = history.stream().filter(m -> USER.equals(m.getRole()))
-                .reduce((a, b) -> b).map(ConversationMessage::getId).orElse(null);
+        ConversationMessage latestUser = history.stream().filter(m -> USER.equals(m.getRole()))
+                .reduce((a, b) -> b).orElse(null);
+        Long latestUserId = latestUser == null ? null : latestUser.getId();
         if (latestUserId != null && EventAttribution.hasPendingSegments(segments, latestUserId)) {
             throw BusinessException.badRequest("这件事的归属还没有确认，请先说明要整理哪一件事");
         }
@@ -683,13 +684,14 @@ public class ConversationServiceImpl implements ConversationService {
             log.warn("Draft generation failed", exception);
             throw BusinessException.badRequest("草稿没有生成，请再试一次");
         }
-        StoredDraft draft = DraftSanitizer.sanitize(reply, userLines);
+        StoredDraft draft = DraftSanitizer.sanitize(reply, userLines,
+                latestUser != null && DraftSanitizer.diaryOnlyRequested(latestUser.getText()));
         log.debug("draft provenance conversation={} event={} modelIncident={} keptIncident={} claims={}/{} certainty={} result={}",
                 id, targetEventId, reply != null && reply.isIncident(), draft.isIncident(),
                 draft.getContentClaims().size(), reply == null || reply.getContentClaims() == null ? 0 : reply.getContentClaims().size(),
                 draft.getCauseCertainty(), draft.getResultStatus());
         draft.setEventId(targetEventId);
-        draft.setKnowledgeCandidates(storyLines.isEmpty()
+        draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
         conversation.setDraftJson(writeJson(draft));
@@ -806,9 +808,13 @@ public class ConversationServiceImpl implements ConversationService {
         turn.payload().setReadyBasis(evaluation.basis());
         turn.payload().setReadyTargetEventId(evaluation.targetEventId());
         turn.payload().setReadyFailureReason(evaluation.reason());
+        if (meaningful && !attribution.pending() && TurnSanitizer.INTERVIEW.equals(turn.kind())) {
+            markOrganizeSuggestion(conversation, text, turn.payload());
+        }
         String publicText = TurnSanitizer.INTERVIEW.equals(turn.kind()) && meaningful && !attribution.pending()
                 ? com.memoagent.conversation.InterviewReplyPolicy.finish(turn.text(), evaluation.ready(), evaluation.reason(),
-                        text, materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation))
+                        text, materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation),
+                        mentionOrganize(turn.payload()))
                 : StreamTextCleaner.clean(turn.text());
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
                 attribution.pending() ? "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。" : publicText, turn.payload(), attribution.eventId(), attribution.role());
@@ -923,9 +929,11 @@ public class ConversationServiceImpl implements ConversationService {
             }
             if (TurnSanitizer.INTERVIEW.equals(kind) && !stopped) {
                 if (!failed && meaningful && !attribution.pending()) {
+                    markOrganizeSuggestion(conversation, turn.userText, payload);
                     text = com.memoagent.conversation.InterviewReplyPolicy.finish(text, payload.isReady(),
                             payload.getReadyFailureReason(), turn.userText,
-                            materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation));
+                            materialOfEvent(conversation.getId(), conversation.getCurrentEventId()), lastInterviewReply(conversation),
+                            mentionOrganize(payload));
                 }
                 if (turn.buffered) buffer.append(conversation.getId(), turn.turnId, text);
                 if (!turn.clientGone.get()) emitVisible(emitter, text);
@@ -1069,9 +1077,8 @@ public class ConversationServiceImpl implements ConversationService {
         diaryRequest.setRelatedDiaryIds(request == null ? null : request.getRelatedDiaryIds());
         DiaryDetailVO diary = diaryService.create(diaryRequest);
 
-        // 自动结构化提炼开关：四件套全空（用户关闭提炼时前端会显式传空串）→ 只落日记，不产经验卡
-        boolean withExperience = StringUtils.hasText(draft.getProblem()) || StringUtils.hasText(draft.getCause())
-                || StringUtils.hasText(draft.getSolution()) || StringUtils.hasText(draft.getLesson());
+        // 四项齐全才生成经验卡。仅日记的草稿仍保留原始经历与已确认的独立知识。
+        boolean withExperience = draft.hasCompleteExperience();
 
         CommitResult result = new CommitResult();
         result.setDiaryId(diary.getId());
@@ -1748,6 +1755,30 @@ public class ConversationServiceImpl implements ConversationService {
             log.debug("interview admission recheck failed conversation={}", conversation.getId(), failure);
             return initial;
         }
+    }
+
+    private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload) {
+        Long eventId = conversation.getCurrentEventId();
+        if (eventId == null || !com.memoagent.conversation.InterviewReplyPolicy.naturalEnd(userText)) {
+            return;
+        }
+        boolean interviewed = false;
+        for (ConversationMessage message : messages(conversation.getId())) {
+            if (!ASSISTANT.equals(message.getRole()) || !Objects.equals(eventId, message.getEventId())) {
+                continue;
+            }
+            MessagePayload previous = readPayload(message.getPayloadJson());
+            if (previous.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(previous.getReadyBasis())) {
+                return;
+            }
+            interviewed |= TurnSanitizer.INTERVIEW.equals(message.getKind());
+        }
+        payload.setOrganizeSuggested(interviewed && !DraftSanitizer.storyLines(
+                materialOfEvent(conversation.getId(), eventId)).isEmpty());
+    }
+
+    private boolean mentionOrganize(MessagePayload payload) {
+        return payload.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(payload.getReadyBasis());
     }
 
     private String lastInterviewReply(Conversation conversation) {

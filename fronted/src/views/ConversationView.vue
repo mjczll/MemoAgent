@@ -68,16 +68,6 @@
             <!-- 知识确认已移到整理草稿页「知识关联」区：对话流里的补充与关联只作内容展示，不再要求点同意 -->
           </ChatMessage>
         </template>
-
-        <div v-if="canDraft && !store.sending" class="bubble-row">
-          <div class="avatar">✦</div>
-          <div class="stack" style="gap: 8px; max-width: min(680px, 82%)">
-            <div class="bubble">要我把这次整理成记录吗？确认后可以再改标题和正文。</div>
-            <button type="button" class="btn sm primary" :disabled="drafting" @click="organize">
-              {{ drafting ? "整理中…" : "整理" }}
-            </button>
-          </div>
-        </div>
         </div>
 
         <!-- 刻度导航：附着在滚动区右缘，悬停鱼眼展开 + 预览 + 点击跳转 -->
@@ -103,24 +93,53 @@
             <path d="M4.4 8.4 8 12l3.6-3.6" />
           </svg>
         </button>
+        <RecordChangeChoice
+          v-if="recordChange"
+          :intent="recordChange"
+          @cancel="cancelRecordChange"
+          @saved="finishRecordChange"
+        />
+        <section v-else-if="draftPreview || canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
+          <template v-if="draftPreview">
+            <div class="choice-copy">
+              <b>{{ draftPreview.title || "整理草稿" }}</b>
+              <p v-if="draftPreview.summary || draftPreview.content" class="choice-summary">{{ draftPreview.summary || draftPreview.content }}</p>
+            </div>
+            <div class="choice-actions">
+              <button type="button" class="btn sm" @click="hideDraftPreview">稍后查看</button>
+              <button type="button" class="btn sm primary" @click="openDraftPreview">打开草稿</button>
+            </div>
+          </template>
+          <template v-else>
+            <div class="choice-copy">
+              <b>{{ drafting ? "正在整理草稿…" : store.current?.draft ? "要查看这份草稿吗？" : "要整理这次的内容吗？" }}</b>
+              <p v-if="!drafting">可以继续聊，也可以先看看整理后的内容。</p>
+            </div>
+            <div class="choice-actions" v-if="!drafting">
+              <button type="button" class="btn sm" @click="dismissDraftChoice">继续聊</button>
+              <button type="button" class="btn sm primary" @click="organize">{{ store.current?.draft ? "查看预览" : "生成草稿" }}</button>
+            </div>
+          </template>
+        </section>
         <div v-if="isCommitted" class="row" style="justify-content: center; gap: 10px; padding: 8px 0">
-          <span class="small faint">这条对话已整理提交，继续记录请开新对话</span>
-          <button type="button" class="btn sm primary" @click="router.push('/')">开始新对话</button>
+          <button v-if="store.current?.committedDiaryId" type="button" class="btn sm"
+            @click="router.push(`/diaries/${store.current.committedDiaryId}/edit`)">补充已保存日记</button>
+          <button type="button" class="btn sm" @click="router.push('/')">开始新对话</button>
         </div>
-        <div class="dock-composer">
+        <div v-if="!isCommitted" class="dock-composer">
           <textarea
             ref="composerRef"
             v-model="input"
             rows="1"
             placeholder="给 MemoAgent 发送消息"
-            :disabled="isCommitted"
+            :disabled="drafting"
             @keydown.enter.exact.prevent="submitThread"
             @input="autosize"
           />
           <button
             class="dock-send"
             type="button"
-            :disabled="isCommitted || (!store.sending && !input.trim())"
+            :disabled="drafting || (!store.sending && !input.trim())"
             :aria-label="store.sending ? '停止' : '发送'"
             @click="store.sending ? store.stop() : submitThread()"
           >
@@ -161,6 +180,7 @@
     <section class="hero">
       <h1>今天，<em>发生了什么？</em></h1>
       <p>和 AI 聊聊就好。讲一件事，或问问过去的记录，再整理成日记、经验和知识。</p>
+      <RecordChangeChoice v-if="recordChange" :intent="recordChange" @cancel="cancelRecordChange" @saved="finishRecordChange" />
       <div class="dock-composer">
         <textarea
           ref="composerRef"
@@ -190,8 +210,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { isAbortError } from "@/api/conversation";
-import type { ConversationMessage, ConversationRef } from "@/api/conversation";
+import type { ConversationDraft, ConversationMessage, ConversationRef } from "@/api/conversation";
 
+import RecordChangeChoice from "@/components/chat/RecordChangeChoice.vue";
+import { detectRecordChange, type RecordChangeIntent } from "@/api/recordChange";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
 import MessageRail from "@/components/chat/MessageRail.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
@@ -209,6 +231,9 @@ const input = ref("");
 const starting = ref(false);
 const composerRef = ref<HTMLTextAreaElement | null>(null);
 const drafting = ref(false);
+const draftPreview = ref<ConversationDraft | null>(null);
+const dismissedDraftChoices = new Set<string>();
+const recordChange = ref<RecordChangeIntent | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
 
 /** 往上翻了就浮出「回到底部」按钮，回到底部自动收起 */
@@ -298,11 +323,19 @@ const messages = computed(() =>
     })),
 );
 
+const draftChoiceKey = computed(() => {
+  const current = store.current;
+  const latest = current?.messages[current.messages.length - 1];
+  return current && latest ? current.id + ":" + latest.id : "";
+});
+const dismissedChoice = ref("");
 const canDraft = computed(() => {
   const current = store.current;
-  if (!current || current.status === "committed" || store.sending) return false;
-  const latest = [...current.messages].reverse().find((item) => item.role === "assistant");
-  return Boolean(latest?.payload?.ready);
+  if (!current || current.status === "committed" || store.sending
+    || dismissedChoice.value === draftChoiceKey.value || dismissedDraftChoices.has(draftChoiceKey.value)) return false;
+  const latest = current.messages[current.messages.length - 1];
+  return latest?.role === "assistant" && Boolean(latest.payload?.organizeSuggested
+    || (latest.payload?.ready && latest.payload.readyBasis === "EXPLICIT"));
 });
 
 /** 已整理提交的对话进入只读态：不再接收消息，杜绝「打字却开出新对话」的双对话 bug */
@@ -486,6 +519,7 @@ async function submitHome() {
   const text = input.value.trim();
   // 首页不拦截「另一条对话正在输出」：这里只为创建请求本身防连点
   if (!text || starting.value) return;
+  if (await offerRecordChange(text)) return;
   starting.value = true;
   await resetComposer();
   let id: number;
@@ -510,8 +544,10 @@ async function submitHome() {
 }
 
 async function submitThread() {
+  if (drafting.value) return;
   const text = input.value.trim();
   if (!text || store.sending) return;
+  if (await offerRecordChange(text)) return;
   // 已提交对话就地拦截：不清输入框，由用户决定是否开新对话（后端同样会拒绝）
   if (isCommitted.value) {
     ui.toast("这次对话已经保存，继续记录请开新对话", "error");
@@ -526,18 +562,65 @@ async function submitThread() {
   }
 }
 
+async function offerRecordChange(text: string) {
+  const intent = detectRecordChange(text);
+  if (!intent) return false;
+  recordChange.value = intent;
+  await resetComposer();
+  return true;
+}
+
+function cancelRecordChange() {
+  const intent = recordChange.value;
+  recordChange.value = null;
+  if (intent && !input.value.trim()) input.value = intent.instruction;
+}
+
+function finishRecordChange(message: string) {
+  recordChange.value = null;
+  ui.toast(message);
+}
+
+function dismissDraftChoice() {
+  if (draftChoiceKey.value) {
+    dismissedDraftChoices.add(draftChoiceKey.value);
+    dismissedChoice.value = draftChoiceKey.value;
+  }
+}
+
+function hideDraftPreview() {
+  draftPreview.value = null;
+  dismissDraftChoice();
+}
+
+function openDraftPreview() {
+  if (draftPreview.value && store.current) router.push(`/diaries/draft/${store.current.id}`);
+}
+
 async function organize() {
-  if (!store.current) return;
+  const current = store.current;
+  if (!current || store.sending || drafting.value) return;
+  if (current.draft) {
+    draftPreview.value = current.draft;
+    return;
+  }
   drafting.value = true;
   try {
-    await store.draft();
-    router.push(`/diaries/draft/${store.current.id}`);
+    const detail = await store.draft();
+    if (detail?.id === current.id && store.current?.id === current.id) {
+      draftPreview.value = detail.draft ?? null;
+    }
   } catch (error) {
     ui.toast(errorMessage(error, "整理失败"), "error");
   } finally {
     drafting.value = false;
   }
 }
+
+watch(() => route.fullPath, () => {
+  draftPreview.value = null;
+  recordChange.value = null;
+});
 
 async function syncRoute() {
   if (route.name !== "conversation") return;
@@ -770,6 +853,24 @@ function syncViewportHeight(): void {
   gap: 8px;
   margin-top: 6px;
 }
+
+.composer-choice {
+  width: min(100%, 720px);
+  margin: 0 auto 10px;
+  padding: 13px 15px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.choice-copy { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.choice-copy p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; }
+.choice-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.choice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 
 .thread-dock .composer {
   /* 相对定位只为「回到底部」按钮做锚点，按钮浮在输入框上方 */

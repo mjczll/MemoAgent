@@ -14,6 +14,9 @@ public final class DraftSanitizer {
     static final List<String> COMMANDS = List.of(
             "不帮我整理一下吗",
             "整理成日记",
+            "先记一下",
+            "只记日记",
+            "只写日记",
             "整理成记录",
             "关联到这次",
             "先不关联",
@@ -42,6 +45,9 @@ public final class DraftSanitizer {
             if (line == null || line.isBlank()) {
                 continue;
             }
+            if (InterviewReplyPolicy.naturalEnd(line)) {
+                continue;
+            }
             String story = omitCommands(line.trim());
             if (!story.isBlank()) {
                 lines.add(story);
@@ -50,13 +56,23 @@ public final class DraftSanitizer {
         return lines;
     }
 
+    public static boolean diaryOnlyRequested(String text) {
+        return text != null && !OrganizeReady.declinesOrganize(text)
+                && (text.contains("只记日记") || text.contains("只写日记") || text.contains("整理成日记"));
+    }
+
     public static StoredDraft sanitize(DraftReply reply, List<String> userLines) {
+        return sanitize(reply, userLines, false);
+    }
+
+    public static StoredDraft sanitize(DraftReply reply, List<String> userLines, boolean diaryOnlyRequested) {
         DraftReply source = reply == null ? new DraftReply() : reply;
         List<String> lines = storyLines(userLines);
         String joined = String.join("\n\n", lines);
         String reference = userLines == null ? "" : String.join("\n", userLines);
         StoredDraft draft = new StoredDraft();
-        draft.setIncident(source.isIncident() && !lines.isEmpty());
+        draft.setDiaryOnly(diaryOnlyRequested || source.isDiaryOnly());
+        draft.setIncident((diaryOnlyRequested || source.isIncident()) && !lines.isEmpty());
         draft.setDate(LocalDate.now().toString());
         draft.setTitle(firstText(omitCommands(source.getTitle()), lines.isEmpty() ? "一次对话" : Texts.truncate(lines.get(0), 40)));
         draft.setDomain(source.getDomain() == null ? "" : Texts.truncate(omitCommands(source.getDomain()), 64));

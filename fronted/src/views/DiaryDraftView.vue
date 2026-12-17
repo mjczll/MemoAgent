@@ -19,6 +19,7 @@
         </div>
         <h1 v-else class="h1">整理草稿</h1>
         <p class="draft-status">{{ statusText }}</p>
+        <p v-if="store.current?.status === 'active' && draft" class="draft-status">对话有后续补充时，可用「重新整理」更新这份草稿。</p>
       </div>
     </header>
 
@@ -28,7 +29,7 @@
       <span class="small faint">来源对话</span>
       <span class="small source-title">{{ store.current.title || "未命名对话" }}</span>
       <span class="small faint">{{ sourceDate }}</span>
-      <button type="button" class="link-btn sm" @click="openSource">查看原始对话 →</button>
+      <button type="button" class="link-btn sm" @click="openSource">回对话补充 →</button>
     </div>
 
     <div v-if="draft" class="draft-split">
@@ -53,7 +54,7 @@
         </section>
 
         <!-- 经验提炼：完整宽度的 2×2 结构化编辑区（复盘草稿是 AI 回顾报告，不产经验卡，不显示） -->
-        <section v-if="!draft.review && draft.incident && autoExtract" class="editor-panel">
+        <section v-if="showExperience" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
             <span v-if="!expOpen" class="small faint">已生成 {{ expFilledCount }} 项</span>
@@ -106,7 +107,7 @@
 
         <!-- 知识关联：AI 提炼的新知识 + 召回的已有知识，确认环节已从对话流移到这里 -->
         <section
-          v-if="knowledgeCandidates.length || (autoExtract && knowledgeRecalls.length)"
+          v-if="knowledgeCandidates.length || (showExperience && knowledgeRecalls.length)"
           class="editor-panel"
         >
           <div class="editor-toolbar">
@@ -137,7 +138,7 @@
                   </div>
                 </div>
               </div>
-              <div v-if="autoExtract && knowledgeRecalls.length" class="kg-group">
+              <div v-if="showExperience && knowledgeRecalls.length" class="kg-group">
                 <p class="kg-group-label">关联已有知识 {{ knowledgeRecalls.length }} 条</p>
                 <label
                   v-for="item in knowledgeRecalls"
@@ -293,7 +294,7 @@
             </label>
             <p v-if="relatedLoading" class="small faint related-empty">正在查找相关日记…</p>
             <p v-else-if="!related.length" class="small faint related-empty">
-              没有对上已有的日记。保存后只会留下这次新写的日记和经验。
+              暂无相关日记。
             </p>
           </div>
         </section>
@@ -478,6 +479,8 @@ const selectedRelated = ref<Record<string, boolean>>({});
 const draft = computed(() => store.current?.draft ?? null);
 /** 自动结构化提炼开关（设置页偏好）：关闭时整理只落日记、不产经验卡 */
 const autoExtract = computed(() => ui.profile.autoExtract);
+const showExperience = computed(() => Boolean(draft.value?.incident && !draft.value.review
+  && !draft.value.diaryOnly && autoExtract.value && draft.value.experienceEligible));
 const saved = computed(() => store.current?.status === "committed");
 /** 相关记录由独立接口异步加载（语义召回要过 embedding 模型，不能挡详情首屏） */
 const relatedList = ref<RecallHit[]>([]);
@@ -872,7 +875,7 @@ function buildDraftPayload() {
     if (selectedRelated.value[relationKey(item)]) relatedDiaryIds.push(item.id);
   }
   const knowledgeIds: number[] = [];
-  if (autoExtract.value) {
+  if (showExperience.value) {
     for (const item of knowledgeRecalls.value) {
       if (selectedKnowledge.value[relationKey(item)]) knowledgeIds.push(Number(item.id));
     }
@@ -893,10 +896,10 @@ function buildDraftPayload() {
     content: target.content,
     domain: domainValue.value,
     tags: tags.value,
-    problem: autoExtract.value ? target.problem : "",
-    cause: autoExtract.value ? target.cause : "",
-    solution: autoExtract.value ? target.solution : "",
-    lesson: autoExtract.value ? target.lesson : "",
+    problem: showExperience.value ? target.problem : "",
+    cause: showExperience.value ? target.cause : "",
+    solution: showExperience.value ? target.solution : "",
+    lesson: showExperience.value ? target.lesson : "",
     knowledgeIds,
     experienceIds: [],
     relatedDiaryIds,

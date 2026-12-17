@@ -333,9 +333,11 @@ export const useConversationStore = defineStore("conversation", {
 
     async draft() {
       if (!this.current) return null;
-      this.applyDetail(await draftConversation(this.current.id));
+      const id = this.current.id;
+      const detail = await draftConversation(id);
+      if (this.current?.id === id) this.applyDetail(detail);
       await this.refresh();
-      return this.current;
+      return detail;
     },
 
     /** 保存草稿页的手动修改：只写回草稿本身（仍留在草稿中心），不生成任何资产 */

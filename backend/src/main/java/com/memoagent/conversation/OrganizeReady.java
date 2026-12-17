@@ -25,6 +25,15 @@ public final class OrganizeReady {
     public static final String BASIS_LESSON = "LESSON";
     public static final String BASIS_EXPLICIT = "EXPLICIT";
 
+    // 纯现象不能作为实际尝试。整段匹配，避免误拒含具体操作的失败尝试。
+    private static final java.util.regex.Pattern SYMPTOM_ONLY = java.util.regex.Pattern.compile(
+            "(?:(?:就是|只是|但是|不过)?(?:接口|请求|服务|问题|故障)?"
+                    + "(?:出现|发生|还是|仍然|仍|一直|持续|反复|偶尔|频繁)*"
+                    + "(?:超时|报错|失败|存在|未恢复|没有恢复|未解决|没有解决)(?:了)?)+");
+
+    private static final java.util.regex.Pattern ATTEMPT_OUTCOME = java.util.regex.Pattern.compile(
+            "仍然存在|仍旧存在|还在超时|还是超时|问题还在|问题还是存在|没效果|没有效果|没改善|未改善|没变化|没成功|未解决|失败了|恢复|解决了|成功了|生效|好转|缓解|变好|下降|回落|没有再|不再|无效|did not help|still |recovered|worked");
+
     private static final Set<String> BASES = Set.of(BASIS_CAUSE, BASIS_SOLUTION, BASIS_LESSON, BASIS_EXPLICIT);
 
     /** 准入证据最小长度（归一化去空白标点后）：问题证据与支撑证据允许短但语义明确的事实（如「接口超时」） */
@@ -123,6 +132,13 @@ public final class OrganizeReady {
         if (BASIS_SOLUTION.equals(basis) && DraftSanitizer.looksLikeFuturePlan(supportingEvidence, supportingEvidence)) {
             return Evaluation.fail("未来计划不属于实际尝试");
         }
+        if (BASIS_SOLUTION.equals(basis)
+                && SYMPTOM_ONLY.matcher(DraftSanitizer.normalizeEvidence(supportingEvidence)).matches()) {
+            return Evaluation.fail("支撑证据仅描述现象，没有实际尝试");
+        }
+        if (BASIS_SOLUTION.equals(basis) && material.stream().noneMatch(line -> ATTEMPT_OUTCOME.matcher(line).find())) {
+            return Evaluation.fail("需要说明实际尝试后发生了什么");
+        }
         return Evaluation.pass(target, basis);
     }
 
@@ -210,7 +226,7 @@ public final class OrganizeReady {
             return null;
         }
         // 泛称不是具体目标
-        if (Set.of("回顾", "这些", "那些", "一下", "内容", "东西", "它", "本次", "刚才").contains(tail)) {
+        if (Set.of("回顾", "这些", "那些", "一下", "内容", "东西", "它", "本次", "刚才", "成日记", "成").contains(tail)) {
             return null;
         }
         return tail;
@@ -218,6 +234,8 @@ public final class OrganizeReady {
 
     private static final String[] EXPLICIT = {
             "就这些",
+            "只记日记",
+            "只写日记",
             "就这样吧",
             "帮我整理",
             "整理一下",
@@ -241,7 +259,7 @@ public final class OrganizeReady {
     }
 
     /** 否定整理指令：「先不用帮我整理」「别整理了」「这次先不整理」——不能仅因为命中短语就放行。 */
-    private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(再)?(帮我|给我)?(整理|保存|记录|写入|存下来)[了啦啊吧呢]*";
+    private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(再)?(帮我|给我)?(整理|保存|记录|写入|存下来|记一下|记日记|写日记)[了啦啊吧呢]*";
 
     static boolean declinesOrganize(String text) {
         if (text == null || text.isBlank() || explicit(text)) return false;

@@ -7,10 +7,15 @@ import java.util.regex.Pattern;
 public final class InterviewReplyPolicy {
     private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|^(?:what|when|where|why|how|which|did|could|can|is|was)\\b");
     private static final Pattern CLOSING = Pattern.compile("(?i)^(?:好的[，,\\s]*)?(?:不想聊了|不想说了|先到这里|先这样|没有更多(?:了)?|stop for now|let\'s stop here)[。.!！\\s]*$");
+    private static final Pattern NATURAL_END = Pattern.compile("^(?:今天)?先(?:聊)?到这里[。！!\\s]*$");
     private InterviewReplyPolicy() { }
 
+    public static boolean naturalEnd(String userText) {
+        return userText != null && NATURAL_END.matcher(userText.strip()).matches();
+    }
+
     public static boolean closing(String userText) {
-        return OrganizeReady.declinesOrganize(userText)
+        return naturalEnd(userText) || OrganizeReady.declinesOrganize(userText)
                 || (userText != null && CLOSING.matcher(userText).find());
     }
 
@@ -19,10 +24,20 @@ public final class InterviewReplyPolicy {
     }
 
     public static String finish(String text, boolean ready, String reason, String userText, List<String> material, String previousQuestion) {
+        return finish(text, ready, reason, userText, material, previousQuestion, false);
+    }
+
+    public static String finish(String text, boolean ready, String reason, String userText,
+                                List<String> material, String previousQuestion, boolean mentionOrganize) {
         boolean chinese = userText == null || userText.isBlank() || userText.matches("(?s).*[\\p{IsHan}].*");
-        if (ready) return chinese ? "这件事已经记下，可以整理成草稿供你检查。"
-                : "I have noted this event. You can organize it into a draft for review.";
+        if (mentionOrganize) {
+            return chinese ? "这段可以整理成草稿，之后还可以补充。"
+                    : "You can organize this into a draft and add to it later.";
+        }
         if (closing(userText)) return chinese ? "好的，这次先记到这里。" : "We can leave it here for now.";
+        if ("需要说明实际尝试后发生了什么".equals(reason)) {
+            return chinese ? "这次尝试之后，问题有什么变化？" : "What changed after you tried that?";
+        }
         String clean = StreamTextCleaner.clean(text);
         if (TurnSanitizer.INVALID_REPLY_TEXT.equals(clean)) return clean;
         for (String sentence : clean.split("[。！？!?\\r\\n]+")) {
@@ -34,6 +49,7 @@ public final class InterviewReplyPolicy {
                 if (QUESTION.matcher(clause.strip()).find()) return avoidRepeat(clause.strip() + (chinese ? "？" : "?"), previousQuestion, chinese);
             }
         }
+        if (ready) return chinese ? "这部分我记下了。" : "I have noted that.";
         boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
         if ((reason != null && reason.contains("具体问题")) || actionOnly) return avoidRepeat(chinese ? "这次具体遇到了什么问题？" : "What specific problem did you encounter?", previousQuestion, chinese);
         return avoidRepeat(chinese ? "你当时做过哪些具体排查或处理？" : "What did you try to investigate or address it?", previousQuestion, chinese);

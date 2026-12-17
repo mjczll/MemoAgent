@@ -12,6 +12,8 @@ public class DraftReply {
 
     private boolean incident;
 
+    private boolean diaryOnly;
+
     private String title;
 
     private String domain;

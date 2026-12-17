@@ -17,6 +17,7 @@ import com.memoagent.entity.Diary;
 import com.memoagent.entity.DiaryDiary;
 import com.memoagent.entity.DiaryExperience;
 import com.memoagent.entity.DiaryTag;
+import com.memoagent.entity.DiaryKnowledge;
 import com.memoagent.entity.Experience;
 import com.memoagent.entity.ExperienceKnowledge;
 import com.memoagent.entity.Knowledge;
@@ -26,6 +27,7 @@ import com.memoagent.exception.BusinessException;
 import com.memoagent.mapper.DiaryDiaryMapper;
 import com.memoagent.mapper.DiaryExperienceMapper;
 import com.memoagent.mapper.DiaryMapper;
+import com.memoagent.mapper.DiaryKnowledgeMapper;
 import com.memoagent.mapper.DiaryTagMapper;
 import com.memoagent.mapper.ExperienceKnowledgeMapper;
 import com.memoagent.mapper.ExperienceMapper;
@@ -61,6 +63,7 @@ public class GraphServiceImpl implements GraphService {
     private final ExperienceMapper experienceMapper;
     private final KnowledgeMapper knowledgeMapper;
     private final DiaryExperienceMapper diaryExperienceMapper;
+    private final DiaryKnowledgeMapper diaryKnowledgeMapper;
     private final ExperienceKnowledgeMapper experienceKnowledgeMapper;
     private final KnowledgeRelatedMapper knowledgeRelatedMapper;
     private final DiaryDiaryMapper diaryDiaryMapper;
@@ -183,17 +186,43 @@ public class GraphServiceImpl implements GraphService {
         Map<Long, Set<Long>> experienceIdsByKnowledge = groupTargets(experienceKnowledges, ExperienceKnowledge::getKnowledgeId,
                 ExperienceKnowledge::getExperienceId, knowledgeIds);
 
+        Set<Long> diariesWithAssets = new HashSet<>();
+        for (Experience experience : experiences) {
+            if (experience.getDiaryId() != null) {
+                diariesWithAssets.add(experience.getDiaryId());
+            }
+        }
+        for (DiaryExperience link : diaryExperiences) {
+            if (experienceIds.contains(link.getExperienceId())) {
+                diariesWithAssets.add(link.getDiaryId());
+            }
+        }
+        if (!diaryIds.isEmpty()) {
+            List<DiaryKnowledge> diaryKnowledge = diaryKnowledgeMapper.selectList(
+                    Wrappers.<DiaryKnowledge>lambdaQuery().in(DiaryKnowledge::getDiaryId, diaryIds));
+            for (DiaryKnowledge link : diaryKnowledge) {
+                if (knowledgeIds.contains(link.getKnowledgeId())) {
+                    diariesWithAssets.add(link.getDiaryId());
+                }
+            }
+        }
+
         GraphVO graph = new GraphVO();
         Set<String> nodeIds = new LinkedHashSet<>();
         Map<String, GraphEdgeVO> edgeByKey = new LinkedHashMap<>();
 
-        // 领域节点：聚合经验 / 知识的真实 domain（日记领域算条目数不计入，与旧版一致只算知识 + 经验）
+        // 领域节点包含经验、知识以及允许直接归属领域的独立日记。
         Map<String, Integer> domainCount = new LinkedHashMap<>();
         for (Knowledge item : knowledge) {
             domainCount.merge(domainOf(item.getDomain()), 1, Integer::sum);
         }
         for (Experience item : experiences) {
             domainCount.merge(domainOf(item.getDomain()), 1, Integer::sum);
+        }
+        for (Diary diary : diaries) {
+            if (!diariesWithAssets.contains(diary.getId())) {
+                domainCount.merge(domainByDiary.getOrDefault(diary.getId(), UNCLASSIFIED), 1, Integer::sum);
+            }
         }
         for (Map.Entry<String, Integer> entry : domainCount.entrySet()) {
             GraphNodeVO node = new GraphNodeVO();
@@ -282,7 +311,13 @@ public class GraphServiceImpl implements GraphService {
             addEdge(edgeByKey, nodeIds, "diary:" + link.getRelatedDiaryId(), "diary:" + link.getDiaryId(), "关联日记");
         }
 
-        // 实体 → 领域：归属（只挂经验与知识，与旧版一致）
+        // 已有关联资产的日记通过原有关系进入图谱。独立日记才直接挂领域。
+        for (Diary diary : diaries) {
+            if (!diariesWithAssets.contains(diary.getId())) {
+                String domain = domainByDiary.getOrDefault(diary.getId(), UNCLASSIFIED);
+                addEdge(edgeByKey, nodeIds, "diary:" + diary.getId(), DOMAIN_PREFIX + domain, "归属");
+            }
+        }
         for (Knowledge item : knowledge) {
             addEdge(edgeByKey, nodeIds, "knowledge:" + item.getId(), DOMAIN_PREFIX + domainOf(item.getDomain()), "归属");
         }

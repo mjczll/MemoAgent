@@ -12,6 +12,18 @@ public class StoredDraft {
 
     private boolean incident;
 
+    /** 模型可选择只记日记，经验字段仍可用于事实溯源。 */
+    private boolean diaryOnly;
+
+    @com.fasterxml.jackson.annotation.JsonProperty(value = "experienceEligible", access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public boolean hasCompleteExperience() {
+        return incident && !review && !diaryOnly
+                && org.springframework.util.StringUtils.hasText(problem)
+                && org.springframework.util.StringUtils.hasText(cause)
+                && org.springframework.util.StringUtils.hasText(solution)
+                && org.springframework.util.StringUtils.hasText(lesson);
+    }
+
     /** 这份草稿是不是复盘汇总。复盘只落一篇日记（origin=review），不产经验、不产知识。 */
     private boolean review;
 

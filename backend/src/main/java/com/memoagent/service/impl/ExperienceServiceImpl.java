@@ -163,8 +163,13 @@ public class ExperienceServiceImpl implements ExperienceService {
         experienceMapper.updateById(experience);
 
         List<String> tags = replaceTags(id, request.getTags());
-        List<Long> knowledgeIds = ownedKnowledgeIds(request.getKnowledgeIds());
-        replaceKnowledgeLinks(experience.getDiaryId(), id, knowledgeIds);
+        List<Long> knowledgeIds;
+        if (request.getKnowledgeIds() == null) {
+            knowledgeIds = loadKnowledgeIds(List.of(id)).getOrDefault(id, List.of());
+        } else {
+            knowledgeIds = ownedKnowledgeIds(request.getKnowledgeIds());
+            replaceKnowledgeLinks(experience.getDiaryId(), id, knowledgeIds);
+        }
         Diary diary = diaryMapper.selectById(experience.getDiaryId());
         eventPublisher.publishEvent(AssetVectorEvent.upsert(VectorSourceTypes.EXPERIENCE, id));
         return toDetail(experience, diary == null ? null : diary.getTitle(), tags, knowledgeIds);
@@ -215,6 +220,20 @@ public class ExperienceServiceImpl implements ExperienceService {
             throw BusinessException.notFound("来源日记不存在");
         }
         return diary;
+    }
+
+    @Override
+    @Transactional
+    public void delete(Long id) {
+        requireOwned(id);
+        experienceKnowledgeMapper.delete(Wrappers.<ExperienceKnowledge>lambdaQuery()
+                .eq(ExperienceKnowledge::getExperienceId, id));
+        diaryExperienceMapper.delete(Wrappers.<DiaryExperience>lambdaQuery()
+                .eq(DiaryExperience::getExperienceId, id));
+        experienceTagMapper.delete(Wrappers.<ExperienceTag>lambdaQuery()
+                .eq(ExperienceTag::getExperienceId, id));
+        experienceMapper.deleteById(id);
+        eventPublisher.publishEvent(AssetVectorEvent.delete(VectorSourceTypes.EXPERIENCE, id));
     }
 
     private Experience requireOwned(Long id) {

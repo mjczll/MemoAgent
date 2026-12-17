@@ -55,6 +55,12 @@ public class ExperienceController {
         return Result.ok(experienceService.get(id));
     }
 
+    @org.springframework.web.bind.annotation.DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable Long id) {
+        experienceService.delete(id);
+        return Result.ok(null);
+    }
+
     @PutMapping("/{id}")
     public Result<ExperienceDetailVO> update(@PathVariable Long id, @Valid @RequestBody ExperienceUpdateRequest request) {
         return Result.ok(experienceService.update(id, request));

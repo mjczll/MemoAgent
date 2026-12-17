@@ -27,6 +27,8 @@ export interface ConversationSupplement {
 export interface ConversationPayload {
   choice?: "accept" | "skip" | null;
   ready?: boolean;
+  readyBasis?: string;
+  organizeSuggested?: boolean;
   supplement?: ConversationSupplement | null;
   refs?: ConversationRef[];
   links?: ConversationLink[];
@@ -45,6 +47,8 @@ export interface ConversationMessage {
 }
 
 export interface ConversationDraft {
+  diaryOnly?: boolean;
+  experienceEligible?: boolean;
   incident: boolean;
   /** 复盘回顾草稿：AI 写的报告，只落日记不产经验卡 */
   review?: boolean;
