@@ -203,6 +203,10 @@ public class AiSettingsService {
     /**
      * 拉取该连接下的可用模型列表（GET /v1/models），用于设置页的模型下拉。
      * 一次性请求，不落盘。apiKey 传空串时由调用方（Controller）先合并旧值。
+     *
+     * <p>Anthropic 兼容入口（如 DeepSeek 的 /anthropic）通常只实现 Messages API、
+     * 不提供列表端点（实测 404）。此时按候选顺序降级：剥离 /anthropic 类后缀，
+     * 用根地址走 OpenAI 兼容的 /v1/models 重试（与 CC Switch 的处理一致）。
      */
     public List<String> listModels(AiSettings.ModelSettings settings) {
         if (settings == null) {
@@ -216,40 +220,49 @@ public class AiSettingsService {
         if (apiKey == null) {
             throw BusinessException.badRequest("API 密钥不能为空（本机 Ollama 可填任意占位，如 ollama）");
         }
-        String provider = normalizeProvider(settings.getProvider());
-        String url = modelsUrl(baseUrl);
-        try {
-            RestClient.Builder builder = RestClient.builder();
-            if (AiSettings.PROVIDER_ANTHROPIC.equals(provider)) {
-                builder.defaultHeader("x-api-key", apiKey)
-                        .defaultHeader("anthropic-version", "2023-06-01");
-            } else {
-                builder.defaultHeader("Authorization", "Bearer " + apiKey);
-            }
-            JsonNode data = builder.build().get().uri(url)
-                    .retrieve().body(JsonNode.class);
-            List<String> ids = new ArrayList<>();
-            if (data != null && data.has("data") && data.get("data").isArray()) {
-                data.get("data").forEach(node -> {
-                    String id = node.path("id").asText(null);
-                    if (StringUtils.hasText(id)) {
-                        ids.add(id);
+        boolean anthropic = AiSettings.PROVIDER_ANTHROPIC.equals(normalizeProvider(settings.getProvider()));
+        List<String> candidates = modelsUrlCandidates(baseUrl, anthropic);
+        String lastUrl = candidates.get(candidates.size() - 1);
+        Exception lastFailure = null;
+        boolean lastEmpty = false;
+        for (int index = 0; index < candidates.size(); index++) {
+            String url = candidates.get(index);
+            lastUrl = url;
+            try {
+                RestClient.Builder builder = RestClient.builder();
+                if (anthropic) {
+                    builder.defaultHeader("x-api-key", apiKey)
+                            .defaultHeader("anthropic-version", "2023-06-01");
+                    // 兜底候选指向的是 OpenAI 兼容端点，补一个 Bearer，两类网关都能通过鉴权
+                    if (index > 0) {
+                        builder.defaultHeader("Authorization", "Bearer " + apiKey);
                     }
-                });
+                } else {
+                    builder.defaultHeader("Authorization", "Bearer " + apiKey);
+                }
+                List<String> ids = parseModelIds(builder.build().get().uri(url)
+                        .retrieve().body(JsonNode.class));
+                if (!ids.isEmpty()) {
+                    ids.sort(String.CASE_INSENSITIVE_ORDER);
+                    return ids;
+                }
+                lastFailure = null;
+                lastEmpty = true;
+            } catch (BusinessException exception) {
+                throw exception;
+            } catch (Exception exception) {
+                lastFailure = exception;
+                lastEmpty = false;
             }
-            if (ids.isEmpty()) {
-                throw BusinessException.badRequest("接口没有返回任何模型（" + url + "），请确认地址与密钥");
-            }
-            ids.sort(String.CASE_INSENSITIVE_ORDER);
-            return ids;
-        } catch (BusinessException exception) {
-            throw exception;
-        } catch (RestClientResponseException exception) {
+        }
+        if (lastEmpty) {
+            throw BusinessException.badRequest("接口没有返回任何模型（" + lastUrl + "），请确认地址与密钥");
+        }
+        if (lastFailure instanceof RestClientResponseException exception) {
             throw BusinessException.badRequest("获取模型列表失败（HTTP " + exception.getStatusCode().value() + "）："
                     + brief(exception.getResponseBodyAsString()));
-        } catch (Exception exception) {
-            throw BusinessException.badRequest("获取模型列表失败：" + rootMessage(exception));
         }
+        throw BusinessException.badRequest("获取模型列表失败：" + rootMessage(lastFailure));
     }
 
     /**
@@ -437,6 +450,64 @@ public class AiSettingsService {
     private static String modelsUrl(String baseUrl) {
         String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         return base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
+    }
+
+    /**
+     * 已知「Anthropic 兼容入口」后缀：这些入口一般只实现 Messages API，不提供模型列表端点。
+     * 长后缀放前面，避免 /anthropic 提前截断 /api/anthropic。
+     */
+    private static final List<String> ANTHROPIC_COMPAT_SUFFIXES =
+            List.of("/api/anthropic", "/apps/anthropic", "/anthropic");
+
+    /**
+     * 模型列表候选地址（按优先级）：
+     * ① 常规 {@link #modelsUrl}；② 仅 anthropic 协议且 base 以 /anthropic 类兼容后缀
+     * 结尾时，追加剥离后缀后的根地址候选（{root}/v1/models、{root}/models），
+     * 兼容入口 404 时降级走同 key 的 OpenAI 兼容列表端点。
+     */
+    static List<String> modelsUrlCandidates(String baseUrl, boolean anthropic) {
+        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        List<String> candidates = new ArrayList<>();
+        candidates.add(modelsUrl(base));
+        if (anthropic) {
+            String root = stripAnthropicCompatSuffix(base);
+            if (root != null) {
+                String withV1 = root + "/v1/models";
+                String withoutV1 = root + "/models";
+                if (!candidates.contains(withV1)) {
+                    candidates.add(withV1);
+                }
+                if (!candidates.contains(withoutV1)) {
+                    candidates.add(withoutV1);
+                }
+            }
+        }
+        return candidates;
+    }
+
+    /** 剥离 Anthropic 兼容入口后缀；不是兼容入口时返回 null。 */
+    private static String stripAnthropicCompatSuffix(String base) {
+        String lower = base.toLowerCase();
+        for (String suffix : ANTHROPIC_COMPAT_SUFFIXES) {
+            if (lower.endsWith(suffix) && base.length() > suffix.length()) {
+                return base.substring(0, base.length() - suffix.length());
+            }
+        }
+        return null;
+    }
+
+    /** 解析 OpenAI 风格列表响应中的 data[].id。 */
+    private static List<String> parseModelIds(JsonNode data) {
+        List<String> ids = new ArrayList<>();
+        if (data != null && data.has("data") && data.get("data").isArray()) {
+            data.get("data").forEach(node -> {
+                String id = node.path("id").asText(null);
+                if (StringUtils.hasText(id)) {
+                    ids.add(id);
+                }
+            });
+        }
+        return ids;
     }
 
     // ---------- 持久化 ----------

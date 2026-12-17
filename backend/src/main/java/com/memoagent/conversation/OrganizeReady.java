@@ -101,6 +101,10 @@ public final class OrganizeReady {
         }
         String problemEvidence = admission.problemEvidence();
         String supportingEvidence = admission.supportingEvidence();
+        if (problemEvidence != null && DraftSanitizer.normalizeEvidence(problemEvidence)
+                .matches("(?:但是|不过|然而)?(?:这个|该)?问题(?:还是|仍然|依然)?(?:存在|没有解决|未解决)")) {
+            return Evaluation.fail("问题证据没有说明具体问题");
+        }
         if (problemEvidence == null || problemEvidence.isBlank()) {
             return Evaluation.fail("缺少问题证据");
         }

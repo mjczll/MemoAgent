@@ -653,6 +653,11 @@ public class ConversationServiceImpl implements ConversationService {
         Long targetEventId = conversation.getCurrentEventId();
         List<ConversationMessage> history = messages(conversation.getId());
         List<ConversationMessageSegment> segments = eventStore.segments(conversation.getId());
+        Long latestUserId = history.stream().filter(m -> USER.equals(m.getRole()))
+                .reduce((a, b) -> b).map(ConversationMessage::getId).orElse(null);
+        if (latestUserId != null && EventAttribution.hasPendingSegments(segments, latestUserId)) {
+            throw BusinessException.badRequest("这件事的归属还没有确认，请先说明要整理哪一件事");
+        }
         List<String> userLines = EventAttribution.eventSegmentLines(history, segments, targetEventId);
         if (userLines.isEmpty()) {
             if (targetEventId == null && EventAttribution.hasPendingSegments(segments, null)) {
@@ -670,6 +675,10 @@ public class ConversationServiceImpl implements ConversationService {
             throw BusinessException.badRequest("草稿没有生成，请再试一次");
         }
         StoredDraft draft = DraftSanitizer.sanitize(reply, userLines);
+        log.debug("draft provenance conversation={} event={} modelIncident={} keptIncident={} claims={}/{} certainty={} result={}",
+                id, targetEventId, reply != null && reply.isIncident(), draft.isIncident(),
+                draft.getContentClaims().size(), reply == null || reply.getContentClaims() == null ? 0 : reply.getContentClaims().size(),
+                draft.getCauseCertainty(), draft.getResultStatus());
         draft.setEventId(targetEventId);
         draft.setKnowledgeCandidates(storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
@@ -773,19 +782,21 @@ public class ConversationServiceImpl implements ConversationService {
         List<RecallHit> hits = conversationRecall.find(text);
         TurnOutcome outcome = produceTurn(conversation.getId(), text, hits);
         TurnSanitizer.SanitizedTurn turn = outcome.turn();
+        log.debug("turn attribution conversation={} message={} action={} target={} segments={} admission={}",
+                id, userMessageId, outcome.eventAction(), outcome.eventEventId(), outcome.segments(), outcome.admission());
         // 事件归属先于整理准入；非流式与流式共用同一套事件级准入规则（OrganizeReady.evaluate）
         EventAttribution.Result attribution = applyAttributionForTurn(conversation, userMessageId, text,
                 outcome.eventAction(), outcome.eventEventId(), outcome.segments(), null, false, null, turn.kind());
         boolean meaningful = StreamTextCleaner.hasMeaningfulContent(turn.text());
-        OrganizeReady.Evaluation evaluation = meaningful
+        OrganizeReady.Evaluation evaluation = meaningful && !attribution.pending()
                 ? evaluateReady(conversation, turn.kind(), text, outcome.admission())
-                : OrganizeReady.Evaluation.fail("无效回复");
+                : OrganizeReady.Evaluation.fail(attribution.pending() ? "事件归属待确认" : "无效回复");
         turn.payload().setReady(evaluation.ready());
         turn.payload().setReadyBasis(evaluation.basis());
         turn.payload().setReadyTargetEventId(evaluation.targetEventId());
         turn.payload().setReadyFailureReason(evaluation.reason());
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
-                StreamTextCleaner.clean(turn.text()), turn.payload(), attribution.eventId(), attribution.role());
+                attribution.pending() ? "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。" : StreamTextCleaner.clean(turn.text()), turn.payload(), attribution.eventId(), attribution.role());
         if (DRAFTED.equals(conversation.getStatus())) {
             conversation.setStatus(ACTIVE);
         }
@@ -835,13 +846,21 @@ public class ConversationServiceImpl implements ConversationService {
                 turn.tools.apply(payload);
                 kind = turn.tools.kind();
                 if (!meaningful) {
-                    // 无效回复（纯空白 / 纯中文标点 / 纯英文标点 / 只有标记）：不落成正常采访结果，
-                    // 丢弃本轮工具产生的补充与引用，不触发整理按钮
-                    text = TurnSanitizer.INVALID_REPLY_TEXT;
-                    kind = TurnSanitizer.INTERVIEW;
-                    payload.setSupplement(null);
-                    payload.setLinks(List.of());
-                    payload.setRefs(List.of());
+                    if (turn.tools.offeredOrganize()) {
+                        // 工具调用成功（结构化 offerOrganize 已提交，后端仍会做证据/目标事件校验）但模型没写可见正文：
+                        // 保留这次已验证的准入，补一句确定性的确认回复，不丢弃整理机会
+                        log.info("[turn] offerOrganize 已调用但可见正文为空，补确定性确认回复 admission={}", turn.tools.admission());
+                        text = "好的，我记下了。";
+                        meaningful = true;
+                    } else {
+                        // 无效回复（纯空白 / 纯中文标点 / 纯英文标点 / 只有标记）：不落成正常采访结果，
+                        // 丢弃本轮工具产生的补充与引用，不触发整理按钮
+                        text = TurnSanitizer.INVALID_REPLY_TEXT;
+                        kind = TurnSanitizer.INTERVIEW;
+                        payload.setSupplement(null);
+                        payload.setLinks(List.of());
+                        payload.setRefs(List.of());
+                    }
                 }
             }
             String attributionKind = kind;
@@ -852,7 +871,7 @@ public class ConversationServiceImpl implements ConversationService {
                     turn.tools.eventAction(), turn.tools.eventTargetId(), null, turn.tools.segments(),
                     turn.tools.segmentationAttempted(), turn.tools.segmentationError(), attributionKind);
             if (!stopped && !failed) {
-                OrganizeReady.Evaluation evaluation = meaningful
+                OrganizeReady.Evaluation evaluation = meaningful && !attribution.pending()
                         ? evaluateReady(conversation, kind, turn.userText, admission)
                         : OrganizeReady.Evaluation.fail("无效回复");
                 payload.setReady(evaluation.ready());
@@ -863,6 +882,11 @@ public class ConversationServiceImpl implements ConversationService {
                 payload.setReady(false);
                 payload.setReadyBasis("");
                 payload.setReadyFailureReason(stopped ? "用户停止生成" : "模型调用失败");
+            }
+            if (attribution.pending() && !stopped && !failed) {
+                text = "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。";
+                payload.setReady(false);
+                payload.setReadyFailureReason("事件归属待确认");
             }
             insertMessage(conversation.getId(), ASSISTANT, kind, text, payload, attribution.eventId(), attribution.role());
             touch(conversation);
@@ -1260,6 +1284,9 @@ public class ConversationServiceImpl implements ConversationService {
             }
         }
         appendDomainReuse(prompt);
+        // 本地模型（gemma4）对超长系统提示里分散的准入规则依从性不稳：在用户这句话附近给一条简短的当轮提醒，
+        // 只强调「满足准入必须调用 offerOrganize、不要追问结果；只讲现象/经过不要调用」，并明确不满足时不要调用。
+        prompt.append("[本轮提醒，不要复述给用户] 结合目标事件的全部用户原话：如果该事件已有具体问题（现象），并且用户明确说出了原因、实际做过的尝试、或明确收获中的任意一项，本轮直接调用 offerOrganize（basis 选 CAUSE/SOLUTION/LESSON，并摘两条用户原话证据），即使还不知道结果、验证或场景也不要追问；如果只是描述现象、经过，或者说不知道原因、没做过什么，就不要调用 offerOrganize，继续采访。\n");
         return prompt.toString();
     }
 
@@ -1295,7 +1322,6 @@ public class ConversationServiceImpl implements ConversationService {
             }
             prompt.append("。用户开启一段新的独立经历时调用 bindEvent(action=NEW)；回到已有事件时调用 bindEvent(action=RESUME, eventId=该事件编号)；临时旁支（概念/方法咨询）调用 bindEvent(action=SIDEBAR)；继续当前主事件不用调用。\n");
         }
-        prompt.append("[系统备注，不要复述给用户] 如果用户最新一句同时讲了多件独立经历，或一句话里夹着旁支，必须用 bindEvent 的 segments 参数把整句切开：每项只写 text（该件事对应的原文连续片段，可跳过连接词标点）和 role（MAIN/NEW/RESUME/SIDEBAR，RESUME 带 eventId），按原句顺序互不重叠，不用写 start/end；即使多件事写在同一句话里用顿号/逗号列举也要分别摘出；单事件消息用 action 即可。\n");
         // 上一条用户消息若还处于待确认（上次切分未通过校验），本轮提醒模型重新标注或澄清
         ConversationMessage lastUser = null;
         for (ConversationMessage message : history) {
@@ -1475,6 +1501,8 @@ public class ConversationServiceImpl implements ConversationService {
                 spans = validation.spans();
             } else {
                 segmentationError = validation.error();
+                log.debug("segment rejected conversation={} message={} reason={} specs={}",
+                        conversationId, userMessageId, segmentationError, rawSpecs);
             }
         }
         if (spans.isEmpty()) {
@@ -1567,6 +1595,10 @@ public class ConversationServiceImpl implements ConversationService {
             if (!DraftSanitizer.explicitLessonLine(List.of(text)).isBlank()) {
                 return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);
             }
+            return new EventAttribution.Span(0, length, EventAttribution.ROLE_SIDEBAR, null, text);
+        }
+        // 模型没标注归属、又把「另外问一下…的问题」这类纯概念提问误判成采访时，后端兜底判旁支（EVENT-003）
+        if (EventAttribution.sideBranchQuestionOnly(text)) {
             return new EventAttribution.Span(0, length, EventAttribution.ROLE_SIDEBAR, null, text);
         }
         return new EventAttribution.Span(0, length, EventAttribution.ROLE_MAIN, null, text);

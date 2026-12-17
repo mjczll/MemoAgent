@@ -28,6 +28,9 @@ public final class StreamTextCleaner {
             Pattern.compile("<\\s*/?\\s*(?:blockquote|think|thinking|p|div|span|br|hr|strong|em|b|i|ul|ol|li)\\b[^>]*>",
                     Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern TOOL_LINE = Pattern.compile(
+            "(?m)^\\h*(?:bindEvent|offerOrganize|linkKnowledge|citeRecords|supplementKnowledge)\\h*\\([^\\r\\n]*\\)\\h*$");
+
     /** 判重取开头这么多字：太短容易误判，太长会漏掉改写过的复述。 */
     private static final int HEAD_LENGTH = 12;
 
@@ -42,7 +45,8 @@ public final class StreamTextCleaner {
         if (!StringUtils.hasText(text)) {
             return text;
         }
-        String stripped = TOOL_TAG.matcher(text).replaceAll("");
+        String stripped = TOOL_LINE.matcher(text).replaceAll("");
+        stripped = TOOL_TAG.matcher(stripped).replaceAll("");
         stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("").strip();
         return dedupeRepeatedHead(stripped);
     }
@@ -65,7 +69,8 @@ public final class StreamTextCleaner {
         if (text == null || text.isEmpty()) {
             return false;
         }
-        String stripped = TOOL_TAG.matcher(text).replaceAll("");
+        String stripped = TOOL_LINE.matcher(text).replaceAll("");
+        stripped = TOOL_TAG.matcher(stripped).replaceAll("");
         stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("");
         for (int i = 0; i < stripped.length(); i += 1) {
             char c = stripped.charAt(i);

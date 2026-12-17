@@ -80,7 +80,8 @@ public final class DraftSanitizer {
         String[] cause = verified(source.getCause(), source.getCauseEvidence(), lines, MIN_EVIDENCE_CHARS);
         String[] solution = verified(source.getSolution(), source.getSolutionEvidence(), lines, MIN_EVIDENCE_CHARS);
         // 未来计划不算实际解决尝试（确定性兜底，FACT-004）：solution/证据只有准备/打算/计划类表述且无已执行标记时清空
-        if (!solution[0].isBlank() && looksLikeFuturePlan(solution[0], solution[1])) {
+        if (!solution[0].isBlank() && (looksLikeFuturePlan(solution[0], solution[1])
+                || genericInvestigation(solution[0]))) {
             solution = new String[]{"", ""};
         }
         String[] lesson = verified(source.getLesson(), source.getLessonEvidence(), lines, MIN_EVIDENCE_CHARS);
@@ -137,6 +138,9 @@ public final class DraftSanitizer {
         if (!lesson[0].isBlank() && !draft.isIncident()) {
             draft.setIncident(true);
         }
+        if (!draft.isIncident() && !inferCertaintyFromLines(lines).isBlank()) {
+            draft.setIncident(true);
+        }
         if (!draft.isIncident()) {
             draft.setContent("");
             draft.setContentClaims(new ArrayList<>());
@@ -153,6 +157,11 @@ public final class DraftSanitizer {
             draft.setResultEvidence("");
         }
         return draft;
+    }
+
+    /** 只有泛称“排查某问题”没有具体操作，不作为解决方案；具体检查日志/调整参数仍保留。 */
+    static boolean genericInvestigation(String text) {
+        return text != null && text.matches("(?:我)?(?:今天|下午|后来)?(?:排查|调查|处理)(?:了)?(?:接口超时|这个问题|该问题|问题)(?:问题)?[。！!]*");
     }
 
     /** 字段证据最少长度（归一化去空白标点后的字符数）：按字段分别定义，不再统一一个数字。 */
@@ -456,14 +465,45 @@ public final class DraftSanitizer {
 
     private static String stripClauses(String text) {
         String[] parts = text.split("[，。！？；]");
+        // 话题切换/旁支管理句（「先不聊线程池了，继续接口超时」）不是经历内容：
+        // 同一行里出现关闭旁支/切换话题的表述时，整句丢弃该管理子句与紧随其后的短「继续/回到」子句（EVENT-003）
+        boolean topicSwitch = false;
+        for (String part : parts) {
+            if (isTopicSwitchClause(part)) {
+                topicSwitch = true;
+                break;
+            }
+        }
         List<String> kept = new ArrayList<>();
         for (String part : parts) {
             String piece = stripEdges(part.trim());
-            if (!piece.isBlank()) {
-                kept.add(piece);
+            if (piece.isBlank()) {
+                continue;
             }
+            if (topicSwitch && (isTopicSwitchClause(part) || isShortTopicContinuation(piece))) {
+                continue;
+            }
+            kept.add(piece);
         }
         return String.join("，", kept).trim();
+    }
+
+    private static boolean isTopicSwitchClause(String clause) {
+        if (clause == null) {
+            return false;
+        }
+        String text = clause.trim();
+        for (String marker : new String[]{"先不聊", "暂时不聊", "不聊了", "先不讨论", "暂时不讨论", "先放一放", "先放放",
+                "到此为止", "先不说这个", "不讨论这个话题"}) {
+            if (text.contains(marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isShortTopicContinuation(String piece) {
+        return (piece.startsWith("继续") || piece.startsWith("回到")) && piece.length() <= 12;
     }
 
     private static String stripEdges(String clause) {

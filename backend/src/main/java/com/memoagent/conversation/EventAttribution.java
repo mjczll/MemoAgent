@@ -199,6 +199,36 @@ public final class EventAttribution {
     }
 
     /**
+     * 临时概念旁支识别（2026-12-16 第三轮，EVENT-003）：
+     * 用户只是「另外问一下 / 顺便问一下 …… 的问题」这类顺带提问，且整句没有任何第一人称真实经历线索时，
+     * 属于临时旁支，不进入任何事件素材（即使模型把它误判成采访）。同一句里报告了自己经历的，不拦。
+     */
+    public static boolean sideBranchQuestionOnly(String userText) {
+        if (userText == null || userText.isBlank()) {
+            return false;
+        }
+        String compact = normalizeCompact(userText);
+        boolean intro = false;
+        for (String marker : new String[]{"另外问一下", "顺便问一下", "顺便问下", "另外问下", "再问一下",
+                "另外想问问", "顺便问问", "另外问个", "再问下"}) {
+            if (compact.contains(marker)) {
+                intro = true;
+                break;
+            }
+        }
+        if (!intro) {
+            return false;
+        }
+        for (String marker : new String[]{"我处理", "我遇到", "我当时", "我试", "我后来", "我发现", "我用了", "我做了",
+                "我改", "我调", "我把", "我上周", "昨天", "今天", "上周", "那次", "我之前", "我们"}) {
+            if (compact.contains(marker)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * 旁支认可兜底（EVENT-006）：上一条助手消息是解释/补充（supplement），
      * 当前用户消息只是纯认可 / 评价 / 感谢 / 听懂，且没有任何「我已经实际执行」的表述时，
      * 判为旁支，不进入任何事件素材。用户在同一句里报告了真实执行行为的，不拦（返回 false）。

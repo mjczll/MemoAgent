@@ -14,3 +14,4 @@
 
 # AI 模型接入信息（含 API Key，明文，禁止入库）
 config/ai-settings.json
+/AGENTS.md
