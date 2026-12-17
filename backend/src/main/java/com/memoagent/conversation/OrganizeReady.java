@@ -120,6 +120,9 @@ public final class OrganizeReady {
         if (!DraftSanitizer.evidenceSupported(supportingEvidence, material, MIN_ADMISSION_EVIDENCE)) {
             return Evaluation.fail("支撑证据不属于目标事件用户原话");
         }
+        if (BASIS_SOLUTION.equals(basis) && DraftSanitizer.looksLikeFuturePlan(supportingEvidence, supportingEvidence)) {
+            return Evaluation.fail("未来计划不属于实际尝试");
+        }
         return Evaluation.pass(target, basis);
     }
 
@@ -239,6 +242,12 @@ public final class OrganizeReady {
 
     /** 否定整理指令：「先不用帮我整理」「别整理了」「这次先不整理」——不能仅因为命中短语就放行。 */
     private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(再)?(帮我|给我)?(整理|保存|记录|写入|存下来)[了啦啊吧呢]*";
+
+    static boolean declinesOrganize(String text) {
+        if (text == null || text.isBlank() || explicit(text)) return false;
+        String normalized = text.replaceAll("\\s+", "");
+        return !normalized.equals(normalized.replaceAll(NEGATED, ""));
+    }
 
     static boolean explicit(String text) {
         if (text == null || text.isBlank()) {

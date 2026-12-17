@@ -205,6 +205,10 @@ public class ConversationTitleService {
         if (!StringUtils.hasText(raw)) {
             return null;
         }
+        if (PublicReplyFilter.containsInternalText(raw)
+                || Pattern.compile("(?i)(?:noun phrase|[≤<]\\s*\\d+\\s*(?:chars|characters)|只(?:输出|返回).{0,10}标题)").matcher(raw).find()) {
+            return null;
+        }
         String text = raw.strip();
         // 只取第一行，模型偶尔会带上解释
         int lineBreak = text.indexOf('\n');

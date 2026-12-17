@@ -45,7 +45,7 @@ public final class StreamTextCleaner {
         if (!StringUtils.hasText(text)) {
             return text;
         }
-        String stripped = TOOL_LINE.matcher(text).replaceAll("");
+        String stripped = TOOL_LINE.matcher(PublicReplyFilter.clean(text)).replaceAll("");
         stripped = TOOL_TAG.matcher(stripped).replaceAll("");
         stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("").strip();
         return dedupeRepeatedHead(stripped);
@@ -69,7 +69,7 @@ public final class StreamTextCleaner {
         if (text == null || text.isEmpty()) {
             return false;
         }
-        String stripped = TOOL_LINE.matcher(text).replaceAll("");
+        String stripped = TOOL_LINE.matcher(PublicReplyFilter.clean(text)).replaceAll("");
         stripped = TOOL_TAG.matcher(stripped).replaceAll("");
         stripped = TEMPLATE_TAG.matcher(stripped).replaceAll("");
         for (int i = 0; i < stripped.length(); i += 1) {

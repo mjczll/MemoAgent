@@ -40,18 +40,32 @@ public class DynamicChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
-        return require().call(prompt);
+        ChatModel current = require();
+        ChatResponse response = current.call(prompt);
+        return current instanceof org.springframework.ai.anthropic.AnthropicChatModel ? publicResponse(response) : response;
     }
 
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
-        return require().stream(prompt);
+        ChatModel current = require();
+        Flux<ChatResponse> responses = current.stream(prompt);
+        return current instanceof org.springframework.ai.anthropic.AnthropicChatModel
+                ? responses.map(DynamicChatModel::publicResponse) : responses;
     }
 
     @Override
     public ChatOptions getDefaultOptions() {
         ChatModel current = delegate;
         return current != null ? current.getDefaultOptions() : OpenAiChatOptions.builder().build();
+    }
+
+    /** Spring AI 1.0.3 Anthropic 将 thinking 映射为 signature 元数据的独立 Generation。 */
+    static ChatResponse publicResponse(ChatResponse response) {
+        var publicGenerations = response.getResults().stream().filter(g -> {
+            var metadata = g.getOutput().getMetadata();
+            return !metadata.containsKey("signature") && !metadata.containsKey("data");
+        }).toList();
+        return ChatResponse.builder().from(response).generations(publicGenerations).build();
     }
 
     private ChatModel require() {

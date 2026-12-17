@@ -351,29 +351,52 @@ public class AiSettingsService {
                     .build();
             return AnthropicChatModel.builder()
                     .anthropicApi(api)
-                    .defaultOptions(AnthropicChatOptions.builder()
-                            .model(settings.getModel())
-                            .maxTokens(2048)
-                            .temperature(settings.getTemperature())
-                            .build())
+                    .defaultOptions(anthropicOptions(settings))
                     // 连接测试不重试：让用户立刻拿到真实的失败原因
                     .retryTemplate(singleAttempt())
                     .build();
         }
         return OpenAiChatModel.builder()
                 .openAiApi(buildApi(settings))
-                .defaultOptions(OpenAiChatOptions.builder()
-                        .model(settings.getModel())
-                        .temperature(settings.getTemperature())
-                        .build())
+                .defaultOptions(chatOptions(settings))
                 .toolCallingManager(ToolCallingManager.builder().build())
                 .retryTemplate(singleAttempt())
                 .build();
     }
 
-    /**
-     * 向量模型只有 OpenAI 兼容一条通道：Anthropic 官方不提供 embedding 接口。
-     */
+    /** 本机已验证模型的公开回复选项；其它连接保留服务端默认行为。 */
+    static AnthropicChatOptions anthropicOptions(AiSettings.ModelSettings settings) {
+        var options = AnthropicChatOptions.builder().model(settings.getModel()).maxTokens(2048)
+                .temperature(settings.getTemperature());
+        try {
+            var uri = java.net.URI.create(settings.getBaseUrl());
+            if ("api.deepseek.com".equalsIgnoreCase(uri.getHost())) {
+                options.thinking(AnthropicApi.ThinkingType.DISABLED, null);
+            }
+        } catch (IllegalArgumentException ignored) { }
+        return options.build();
+    }
+
+    static OpenAiChatOptions chatOptions(AiSettings.ModelSettings settings) {
+        var options = OpenAiChatOptions.builder().model(settings.getModel())
+                .temperature(settings.getTemperature());
+        // 仅对已实测的本机 Ollama/Gemma4 关闭思考；不向其它厂商发送未知参数。
+        try {
+            var uri = java.net.URI.create(settings.getBaseUrl());
+            String host = uri.getHost();
+            boolean local = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)
+                    || "[::1]".equals(host) || "::1".equals(host);
+            String model = settings.getModel() == null ? "" : settings.getModel().toLowerCase(java.util.Locale.ROOT);
+            if (local && uri.getPort() == 11434 && (model.equals("gemma4") || model.startsWith("gemma4:"))) {
+                options.reasoningEffort("none");
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 地址的合法性仍交给原有配置校验；这里不猜测厂商能力。
+        }
+        return options.build();
+    }
+
+    /** 向量模型只有 OpenAI 兼容一条通道：Anthropic 官方不提供 embedding 接口。 */
     private OpenAiEmbeddingModel buildEmbeddingModel(AiSettings.ModelSettings settings) {
         requireOpenAiProvider(settings, "向量模型");
         return new OpenAiEmbeddingModel(
