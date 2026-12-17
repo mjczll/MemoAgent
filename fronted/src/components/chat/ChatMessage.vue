@@ -11,7 +11,7 @@
       <slot name="above" />
       <div class="bubble" :class="{ 'bubble--slim': typing || slim }">
         <!-- 正在流式生成（发送或重新生成）时，原地显示思考动画 -->
-        <div v-if="typing" class="typing"><i /><i /><i /><span class="faint">正在思考…</span></div>
+        <div v-if="typing" class="typing"><i /><i /><i /><span class="faint" role="status">{{ typingLabel || "正在思考…" }}</span></div>
         <MarkdownView v-else-if="markdown && message.role !== 'user'" :text="message.text" />
         <template v-else>{{ message.text }}</template>
       </div>
@@ -83,6 +83,7 @@ const props = withDefaults(
     whoLabel?: string;
     /** 该气泡正在等待/接收流式内容：气泡内显示思考动画 */
     typing?: boolean;
+    typingLabel?: string;
   }>(),
   { markdown: true, showWho: false, typing: false },
 );

@@ -46,6 +46,7 @@
             :show-who="Boolean(message.payload?.supplement)"
             :who-label="message.payload?.supplement ? '模型补充' : 'MemoAgent'"
             :typing="message.role === 'ai' && store.sending && !message.text?.trim()"
+            :typing-label="store.current ? store.retryLabels[store.current.id] : undefined"
             @copy="copyMessage(message)"
             @fork="forkFrom(message)"
             @edit="startEdit(message)"

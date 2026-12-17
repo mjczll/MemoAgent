@@ -7,6 +7,9 @@ import java.util.regex.Pattern;
 public final class InterviewReplyPolicy {
     private static final Pattern QUESTION = Pattern.compile("(?i)怎么|如何|哪个|什么|是否|有没有|为什么|哪里|何时|多少|[吗么]$|^(?:what|when|where|why|how|which|did|could|can|is|was|were|had|has)\\b");
     private static final Pattern ORGANIZE_INVITATION = Pattern.compile("(?i)整理|生成草稿|(?:organi[sz]e|draft)\\b");
+    private static final Pattern FILLER = Pattern.compile(
+            "(?i)^(?:好的|好|嗯|明白了|原来如此|[^。！？!?]{0,24}记下了|got it|understood|i (?:have )?noted that)[。.!！\\s]*$");
+    private static final Pattern SENTENCE_END = Pattern.compile("(?<=[。！？!?\\r\\n])|(?<=\\.)(?=\\s|$)");
     private static final Pattern CLOSING = Pattern.compile("(?i)^(?:好的[，,\\s]*)?(?:不想聊了|不想说了|先到这里|先这样|没有更多(?:了)?|stop for now|let\'s stop here)[。.!！\\s]*$");
     private static final Pattern NATURAL_END = Pattern.compile("^(?:今天)?先(?:聊)?到这里[。！!\\s]*$");
     private InterviewReplyPolicy() { }
@@ -36,13 +39,10 @@ public final class InterviewReplyPolicy {
                     : "You can organize this into a draft and add to it later.";
         }
         if (closing(userText)) return chinese ? "好的，这次先记到这里。" : "We can leave it here for now.";
-        if ("需要说明实际尝试后发生了什么".equals(reason)) {
-            return chinese ? "这次尝试之后，问题有什么变化？" : "What changed after you tried that?";
-        }
         String clean = StreamTextCleaner.clean(text);
         if (TurnSanitizer.INVALID_REPLY_TEXT.equals(clean)) return clean;
-        String question = firstQuestion(clean, chinese);
-        if (question != null) return avoidRepeat(question, previousQuestion, chinese);
+        String reply = interviewText(clean, chinese, previousQuestion, false);
+        if (reply != null) return reply;
         if (ready) return avoidRepeat(chinese ? "你最早是在什么环节发现问题的？"
                 : "When did you first notice the problem?", previousQuestion, chinese);
         boolean actionOnly = material != null && material.stream().anyMatch(line -> line.matches("(?s).*(?:我试|我改|我把|我调整|我增加|我重启|调大了连接|重启了服务).*"));
@@ -56,28 +56,37 @@ public final class InterviewReplyPolicy {
         if (end < 0) return null;
         String clean = StreamTextCleaner.clean(text.substring(0, end + 1));
         if (!clean.endsWith("？") && !clean.endsWith("?")) return null;
-        String question = firstQuestion(clean, clean.endsWith("？"));
-        if (question == null || !question.equals(avoidRepeat(question, previousQuestion, clean.endsWith("？")))) {
-            return null;
-        }
-        return question;
+        return interviewText(clean, clean.endsWith("？"), previousQuestion, true);
     }
 
-    private static String firstQuestion(String clean, boolean chinese) {
-        for (String sentence : clean.split("[。！？!?\\r\\n]+")) {
+    private static String interviewText(String clean, boolean chinese, String previousQuestion, boolean preview) {
+        String observation = null;
+        for (String sentence : SENTENCE_END.split(clean)) {
             String candidate = sentence.strip();
-            if (!QUESTION.matcher(candidate).find() || ORGANIZE_INVITATION.matcher(candidate).find()
+            if (candidate.isEmpty() || ORGANIZE_INVITATION.matcher(candidate).find()) continue;
+            boolean questionMark = candidate.endsWith("？") || candidate.endsWith("?");
+            if (!questionMark && candidate.matches("(?s).*[。.!！]$")) {
+                if (observation == null && !FILLER.matcher(candidate).matches()) observation = candidate;
+                continue;
+            }
+            if (!QUESTION.matcher(candidate.replaceFirst("[？?]$", "")).find()
                     || candidate.matches("(?s).*(?:不清楚|不知道|未确认|不确定).*")) continue;
             // 已进入疑问的分句之后不再附加第二个问题。
-            for (String clause : candidate.split("[，,；;、]|或者|还是|以及")) {
-                if (QUESTION.matcher(clause.strip()).find()) return clause.strip() + (chinese ? "？" : "?");
+            for (String clause : candidate.replaceFirst("[？?]$", "").split("[，,；;、]|或者|还是|以及")) {
+                if (!QUESTION.matcher(clause.strip()).find()) continue;
+                String question = clause.strip() + (chinese ? "？" : "?");
+                String checked = avoidRepeat(question, previousQuestion, chinese);
+                if (!question.equals(checked)) return preview ? null : observation == null ? checked : observation;
+                return observation == null ? checked : observation + (chinese ? "" : " ") + checked;
             }
         }
-        return null;
+        return preview ? null : observation;
     }
 
     private static String avoidRepeat(String question, String previous, boolean chinese) {
         if (previous == null || previous.isBlank()) return question;
+        String[] previousSentences = SENTENCE_END.split(previous.strip());
+        previous = previousSentences[previousSentences.length - 1].strip();
         String axis = axis(question);
         if (!question.equals(previous) && (axis.isBlank() || !axis.equals(axis(previous)))) return question;
         if ("ACTION".equals(axis)) return chinese ? "你当时看到过什么日志或报错？" : "What did the logs or errors show?";

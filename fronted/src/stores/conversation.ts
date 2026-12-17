@@ -40,6 +40,7 @@ interface ConversationState {
   controllers: Record<number, AbortController>;
   /** 每个会话当前一轮的 turnId（首个 start 事件下发），停止与断线续播的钥匙 */
   turnIds: Record<number, string>;
+  retryLabels: Record<number, string>;
   /** 消息是否还有更早的一页没加载（游标分页） */
   hasMore: boolean;
   /** 是否正在向上翻页取更早的消息 */
@@ -55,6 +56,7 @@ export const useConversationStore = defineStore("conversation", {
     sending: false,
     controllers: {},
     turnIds: {},
+    retryLabels: {},
     hasMore: false,
     loadingOlder: false,
     openSeq: 0,
@@ -243,6 +245,9 @@ export const useConversationStore = defineStore("conversation", {
             turnId = tid;
             this.turnIds[id] = tid;
           },
+          (attempt, maxAttempts) => {
+            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+          },
         );
         this.applyDetail(detail);
         await this.refresh();
@@ -273,6 +278,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
+        delete this.retryLabels[id];
         this.syncSending();
       }
     },
@@ -449,6 +455,9 @@ export const useConversationStore = defineStore("conversation", {
             turnId = tid;
             this.turnIds[id] = tid;
           },
+          (attempt, maxAttempts) => {
+            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+          },
         );
         this.applyDetail(detail);
         await this.refresh();
@@ -473,6 +482,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
+        delete this.retryLabels[id];
         this.syncSending();
       }
     },
@@ -516,6 +526,9 @@ export const useConversationStore = defineStore("conversation", {
             turnId = tid;
             this.turnIds[id] = tid;
           },
+          (attempt, maxAttempts) => {
+            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+          },
         );
         this.applyDetail(detail);
         await this.refresh();
@@ -540,6 +553,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
+        delete this.retryLabels[id];
         this.syncSending();
       }
     },

@@ -32,7 +32,8 @@ public final class OrganizeReady {
                     + "(?:超时|报错|失败|存在|未恢复|没有恢复|未解决|没有解决)(?:了)?)+");
 
     private static final java.util.regex.Pattern ATTEMPT_OUTCOME = java.util.regex.Pattern.compile(
-            "仍然存在|仍旧存在|还在超时|还是超时|问题还在|问题还是存在|没效果|没有效果|没改善|未改善|没变化|没成功|未解决|失败了|恢复|解决了|成功了|生效|好转|缓解|变好|下降|回落|没有再|不再|无效|did not help|still |recovered|worked");
+            "仍然存在|仍旧存在|还在超时|还是超时|问题还在|问题还是存在|没效果|没有效果|没改善|未改善|没变化|没成功|未解决|失败了|恢复|解决了|成功了|生效|好转|缓解|变好|下降|回落|没有再|不再|无效"
+                    + "|不粘(?:锅)?了|没(?:有)?再粘锅|鱼皮完整|did not help|still |recovered|worked");
 
     private static final Set<String> BASES = Set.of(BASIS_CAUSE, BASIS_SOLUTION, BASIS_LESSON, BASIS_EXPLICIT);
 

@@ -492,12 +492,13 @@ public class ConversationServiceImpl implements ConversationService {
         final String turnId;
         final Conversation conversation;
         final SseEmitter emitter;
-        final TurnTools tools;
+        TurnTools tools;
         final List<String> keywords;
         final StringBuilder visible = new StringBuilder();
         final StringBuilder published = new StringBuilder();
         boolean interviewPreview;
-        final com.memoagent.conversation.PublicReplyFilter outputFilter = new com.memoagent.conversation.PublicReplyFilter();
+        com.memoagent.conversation.PublicReplyFilter outputFilter = new com.memoagent.conversation.PublicReplyFilter();
+        boolean modelTimedOut;
         final AtomicReference<Disposable> subscription = new AtomicReference<>();
         final AtomicBoolean finished = new AtomicBoolean(false);
         final AtomicBoolean stopRequested = new AtomicBoolean(false);
@@ -601,11 +602,28 @@ public class ConversationServiceImpl implements ConversationService {
                 }
             }
         });
-        // 只读查询按轮包装：listAssets 的结果要同时进 refs，页面才有引用胶囊
-        TurnAssetTools assetTools = new TurnAssetTools(assetQueryTools, tools);
-        // 300 秒无输出超时：LLM 挂死时轮子不能永远占着对话（续播模式下 emitter 超时已不管这事）
-        Disposable disposable = conversationModel.streamReply(prompt, tools, assetTools)
-                .timeout(Duration.ofSeconds(300))
+        int maxRetries = 5;
+        Disposable disposable = reactor.core.publisher.Flux.defer(() ->
+                        conversationModel.streamReply(prompt, turn.tools, new TurnAssetTools(assetQueryTools, turn.tools)))
+                .timeout(Duration.ofSeconds(25))
+                .retryWhen(reactor.util.retry.Retry.backoff(maxRetries, Duration.ofMillis(500))
+                        .maxBackoff(Duration.ofSeconds(4))
+                        .filter(error -> modelTimeout(error) && turn.published.isEmpty()
+                                && !turn.stopRequested.get() && !turn.finished.get())
+                        .doBeforeRetry(retry -> {
+                            turn.tools = new TurnTools(hits, text, existingEventIds);
+                            turn.visible.setLength(0);
+                            turn.outputFilter = new com.memoagent.conversation.PublicReplyFilter();
+                            if (!turn.clientGone.get()) {
+                                try {
+                                    emitter.send(SseEmitter.event().name("retry").data(writeJson(java.util.Map.of(
+                                            "attempt", retry.totalRetries() + 1, "maxAttempts", maxRetries))));
+                                } catch (IOException exception) {
+                                    turn.clientGone.set(true);
+                                }
+                            }
+                        })
+                        .onRetryExhaustedThrow((spec, retry) -> retry.failure()))
                 .subscribe(
                         token -> {
                             if (token == null || token.isEmpty()) {
@@ -640,6 +658,7 @@ public class ConversationServiceImpl implements ConversationService {
                                 return;
                             }
                             log.warn("Conversation stream failed", error);
+                            turn.modelTimedOut = modelTimeout(error);
                             finishTurn(turn, true, false);
                         },
                         () -> finishTurn(turn, false, false));
@@ -649,6 +668,15 @@ public class ConversationServiceImpl implements ConversationService {
             registry.register(turnId, conversation.getId(), stopAction);
         }
         return emitter;
+    }
+
+    private static boolean modelTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -877,7 +905,12 @@ public class ConversationServiceImpl implements ConversationService {
             if (stopped) {
                 payload.setReady(false);
             } else if (failed) {
-                text = meaningful ? text : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
+                if (turn.modelTimedOut) {
+                    text = turn.published.isEmpty() ? "模型响应超时，重试后仍未收到回复。可以重新生成。"
+                            : turn.published.toString();
+                } else {
+                    text = meaningful ? text : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
+                }
             } else {
                 turn.tools.proposeRelated(turn.keywords, alreadyLinked(conversation.getId()));
                 turn.tools.apply(payload);

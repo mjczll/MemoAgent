@@ -186,8 +186,9 @@ export async function streamConversationMessage(
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
   onStart?: (turnId: string) => void,
+  onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
-  return streamPost(`/api/conversations/${id}/messages/stream`, { text }, onToken, signal, onStart);
+  return streamPost(`/api/conversations/${id}/messages/stream`, { text }, onToken, signal, onStart, onRetry);
 }
 
 /**
@@ -245,9 +246,10 @@ export function regenerateConversation(
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
   onStart?: (turnId: string) => void,
+  onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   const query = messageId == null ? "" : `?messageId=${messageId}`;
-  return streamPost(`/api/conversations/${id}/regenerate${query}`, null, onToken, signal, onStart);
+  return streamPost(`/api/conversations/${id}/regenerate${query}`, null, onToken, signal, onStart, onRetry);
 }
 
 /** 改写某条用户消息并重发：该条之后的消息会被丢弃 */
@@ -258,6 +260,7 @@ export function editConversationMessage(
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
   onStart?: (turnId: string) => void,
+  onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   return streamPost(
     `/api/conversations/${id}/messages/${messageId}/edit-stream`,
@@ -265,6 +268,7 @@ export function editConversationMessage(
     onToken,
     signal,
     onStart,
+    onRetry,
   );
 }
 
@@ -331,6 +335,7 @@ async function streamPost(
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
   onStart?: (turnId: string) => void,
+  onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   let response: Response;
   try {
@@ -375,6 +380,9 @@ async function streamPost(
         // 首个事件：本轮生成的续播钥匙，断线后凭它和已收 chunk 数续播
         const payload = JSON.parse(parsed.data) as { turnId?: string };
         if (payload.turnId && onStart) onStart(payload.turnId);
+      } else if (parsed.event === "retry") {
+        const payload = JSON.parse(parsed.data) as { attempt: number; maxAttempts: number };
+        onRetry?.(payload.attempt, payload.maxAttempts);
       } else if (parsed.event === "token") {
         const payload = JSON.parse(parsed.data) as { text?: string };
         if (payload.text) onToken(payload.text);
