@@ -333,7 +333,8 @@ const threadEntries = computed(() => {
   if (saved && !current.committedDiaryId) return messages.value;
   const anchor = draft.previewAfterMessageId;
   const index = anchor == null
-    ? messages.value.findLastIndex((message) => message.payload?.organizeSuggested || message.payload?.readyBasis === "EXPLICIT")
+    ? messages.value.reduce((last, message, at) =>
+        message.payload?.organizeSuggested || message.payload?.readyBasis === "EXPLICIT" ? at : last, -1)
     : messages.value.findIndex((message) => message.id === anchor);
   // 历史分页尚未加载锚点时，把卡片显示在已加载的消息之前。
   const insertion = index >= 0 ? index + 1 : anchor == null ? messages.value.length : 0;
