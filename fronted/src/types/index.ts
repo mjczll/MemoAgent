@@ -85,6 +85,7 @@ export interface Diary {
 
 /** 从日记中提炼出的经验 */
 export interface Experience {
+  needsValidation?: boolean;
   id: string;
   title: string;
   problem: string;

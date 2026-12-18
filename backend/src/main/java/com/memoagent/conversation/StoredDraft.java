@@ -17,10 +17,11 @@ public class StoredDraft {
 
     @com.fasterxml.jackson.annotation.JsonProperty(value = "experienceEligible", access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
     public boolean hasCompleteExperience() {
-        return incident && !review && !diaryOnly
-                && org.springframework.util.StringUtils.hasText(problem)
-                && org.springframework.util.StringUtils.hasText(cause)
-                && org.springframework.util.StringUtils.hasText(solution)
+        return hasReusableLesson() && !diaryOnly;
+    }
+
+    public boolean hasReusableLesson() {
+        return incident && !review && org.springframework.util.StringUtils.hasText(problem)
                 && org.springframework.util.StringUtils.hasText(lesson);
     }
 
@@ -49,6 +50,9 @@ public class StoredDraft {
     private String solution;
 
     private String lesson;
+    private String suggestedLesson;
+    private String suggestedLessonEvidence;
+    private boolean needsValidation;
 
     /** 字段级证据（通过后端验证才保留，对应字段被清空时证据也为空串） */
     private String problemEvidence;

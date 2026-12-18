@@ -33,7 +33,9 @@ public final class OrganizeReady {
 
     private static final java.util.regex.Pattern ATTEMPT_OUTCOME = java.util.regex.Pattern.compile(
             "仍然存在|仍旧存在|还在超时|还是超时|问题还在|问题还是存在|没效果|没有效果|没改善|未改善|没变化|没成功|未解决|失败了|恢复|解决了|成功了|生效|好转|缓解|变好|下降|回落|没有再|不再|无效"
-                    + "|不粘(?:锅)?了|没(?:有)?再粘锅|鱼皮完整|did not help|still |recovered|worked");
+                    + "|不粘(?:锅)?了|没(?:有)?再粘锅|鱼皮完整"
+                    + "|(?:答对|做对|错了|答错)(?:了)?\\s*[0-9一二两三四五六七八九十百]+\\s*(?:道|题)"
+                    + "|did not help|still |recovered|worked");
 
     private static final Set<String> BASES = Set.of(BASIS_CAUSE, BASIS_SOLUTION, BASIS_LESSON, BASIS_EXPLICIT);
 
@@ -262,7 +264,7 @@ public final class OrganizeReady {
     /** 否定整理指令：「先不用帮我整理」「别整理了」「这次先不整理」——不能仅因为命中短语就放行。 */
     private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(再)?(帮我|给我)?(整理|保存|记录|写入|存下来|记一下|记日记|写日记)[了啦啊吧呢]*";
 
-    static boolean declinesOrganize(String text) {
+    public static boolean declinesOrganize(String text) {
         if (text == null || text.isBlank() || explicit(text)) return false;
         String normalized = text.replaceAll("\\s+", "");
         return !normalized.equals(normalized.replaceAll(NEGATED, ""));

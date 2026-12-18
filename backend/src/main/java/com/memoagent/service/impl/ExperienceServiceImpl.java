@@ -85,6 +85,7 @@ public class ExperienceServiceImpl implements ExperienceService {
         experience.setCause(blankToEmpty(request.getCause()));
         experience.setSolution(blankToEmpty(request.getSolution()));
         experience.setLesson(blankToEmpty(request.getLesson()));
+        experience.setNeedsValidation(Boolean.TRUE.equals(request.getNeedsValidation()));
         experience.setDomain(normalizeDomain(request.getDomain()));
         experience.setVisibility(PRIVATE);
         experience.setCreatedAt(now);
@@ -453,6 +454,7 @@ public class ExperienceServiceImpl implements ExperienceService {
         vo.setCause(experience.getCause());
         vo.setSolution(experience.getSolution());
         vo.setLesson(experience.getLesson());
+        vo.setNeedsValidation(experience.getNeedsValidation());
         vo.setTags(tags);
         vo.setDomain(experience.getDomain());
         vo.setDiaryId(experience.getDiaryId());
@@ -472,6 +474,7 @@ public class ExperienceServiceImpl implements ExperienceService {
         vo.setCause(experience.getCause());
         vo.setSolution(experience.getSolution());
         vo.setLesson(experience.getLesson());
+        vo.setNeedsValidation(experience.getNeedsValidation());
         vo.setTags(tags);
         vo.setDomain(experience.getDomain());
         vo.setDiaryId(experience.getDiaryId());

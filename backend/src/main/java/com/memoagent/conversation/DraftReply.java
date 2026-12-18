@@ -37,6 +37,8 @@ public class DraftReply {
     private String causeEvidence;
     private String solutionEvidence;
     private String lessonEvidence;
+    private String suggestedLesson;
+    private String suggestedLessonEvidence;
 
     /** 原因确定性：CONFIRMED / SUSPECTED / UNCERTAIN / REJECTED；缺失按 UNCERTAIN 处理，非 CONFIRMED 时 cause 必须清空 */
     private String causeCertainty;

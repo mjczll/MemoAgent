@@ -46,6 +46,10 @@ public final class InterviewReplyPolicy {
                                 List<String> material, String previousQuestion, boolean mentionOrganize, Boolean modelEnded) {
         boolean chinese = userText == null || userText.isBlank() || userText.matches("(?s).*[\\p{IsHan}].*");
         if (mentionOrganize) {
+            String closingObservation = interviewText(StreamTextCleaner.clean(text), chinese, previousQuestion, userText, false);
+            if (closingObservation != null && !closingObservation.endsWith("？") && !closingObservation.endsWith("?")) {
+                return closingObservation;
+            }
             return chinese ? "这段可以整理成草稿，之后还可以补充。"
                     : "You can organize this into a draft and add to it later.";
         }
@@ -100,7 +104,11 @@ public final class InterviewReplyPolicy {
                 if (!QUESTION.matcher(clause.strip()).find()) continue;
                 String question = clause.strip() + (chinese ? "？" : "?");
                 String checked = avoidRepeat(question, previousQuestion, chinese);
-                if (!question.equals(checked)) return preview ? null : observation == null ? checked : observation;
+                if (!question.equals(checked)) {
+                    if (preview) return null;
+                    if (observation == null || repeatsPreviousObservation(observation, previousQuestion)) return checked;
+                    return observation;
+                }
                 return observation == null ? checked : observation + (chinese ? "" : " ") + checked;
             }
         }
@@ -108,14 +116,27 @@ public final class InterviewReplyPolicy {
     }
 
     private static boolean isRestatement(String observation, String userText) {
-        if (userText == null || observation == null) return false;
+        return overlapsObservation(observation, userText, 75);
+    }
+
+    private static boolean repeatsPreviousObservation(String observation, String previousReply) {
+        for (String sentence : SENTENCE_END.split(previousReply)) {
+            if (sentence.strip().matches("(?s).*[。.!！]$") && overlapsObservation(observation, sentence, 60)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean overlapsObservation(String observation, String sourceText, int threshold) {
+        if (sourceText == null || observation == null) return false;
         String candidate = observation.replaceAll("[^\\p{IsHan}]|[我你也就了的]", "");
-        String source = userText.replaceAll("[^\\p{IsHan}]|[我你也就了的]", "");
+        String source = sourceText.replaceAll("[^\\p{IsHan}]|[我你也就了的]", "");
         if (candidate.length() < 8 || source.length() < 8) return false;
         long shared = candidate.chars().filter(c -> source.indexOf(c) >= 0).count();
         long phrases = java.util.stream.IntStream.range(0, candidate.length() - 2)
                 .filter(i -> source.contains(candidate.substring(i, i + 3))).count();
-        return shared * 4 >= candidate.length() * 3L && phrases >= 2;
+        return shared * 100 >= candidate.length() * (long) threshold && phrases >= 2;
     }
 
     private static String avoidRepeat(String question, String previous, boolean chinese) {
@@ -123,10 +144,18 @@ public final class InterviewReplyPolicy {
         String[] previousSentences = SENTENCE_END.split(previous.strip());
         previous = previousSentences[previousSentences.length - 1].strip();
         String axis = axis(question);
-        if (!question.equals(previous) && (axis.isBlank() || !axis.equals(axis(previous)))) return question;
+        if (axis.isBlank() && questionKey(question).equals(questionKey(previous))) {
+            return chinese ? "这个情况是一开始就出现了，还是过了一会儿才出现的？"
+                    : "Did this happen right away or only after a while?";
+        }
+        if (!questionKey(question).equals(questionKey(previous)) && (axis.isBlank() || !axis.equals(axis(previous)))) return question;
         if ("ACTION".equals(axis)) return chinese ? "你当时看到过什么日志或报错？" : "What did the logs or errors show?";
         if ("EVIDENCE".equals(axis)) return chinese ? "这个问题发生在什么场景下？" : "In what situation did this occur?";
         return chinese ? "你当时做过哪些具体排查或处理？" : "What did you try to investigate or address it?";
+    }
+
+    private static String questionKey(String question) {
+        return question.replaceAll("[你您\\p{P}\\s]", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String axis(String text) {

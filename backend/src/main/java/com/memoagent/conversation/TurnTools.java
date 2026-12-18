@@ -184,8 +184,36 @@ public class TurnTools {
     }
 
     private Boolean interviewEnded;
+    private MessagePayload.DiaryFollowUp diaryFollowUp;
+    private MessagePayload.DiaryFollowUp diaryRevision;
 
-    @Tool(name = "reportInterviewEnd", description = "根据当前事件的对话上下文判断用户是否结束本次采访。继续叙述、询问建议、单纯认可或提到未来计划时填 false；已表达当前话题暂告一段落时填 true。此工具不请求整理或保存。")
+    @Tool(name = "suggestDiaryRevision", description = "结合对话判断用户是否要求修改已保存日记的标题、结构、措辞或事实。仅当目标明确时提交真实候选日记编号。新发生的经历走补充。")
+    public String suggestDiaryRevision(Long diaryId) {
+        diaryRevision = revision(hits, messageText, diaryId);
+        return diaryRevision == null ? "日记或修改要求未确认。" : "修订建议已提交，等待用户确认。";
+    }
+
+    public static MessagePayload.DiaryFollowUp revision(List<RecallHit> hits, String message, Long diaryId) {
+        if (hits == null || diaryId == null || message == null || message.isBlank() || message.length() > 4000) return null;
+        return hits.stream().filter(hit -> "diary".equals(hit.type()) && diaryId.equals(hit.id()))
+                .findFirst().map(hit -> new MessagePayload.DiaryFollowUp(diaryId, hit.title(), message)).orElse(null);
+    }
+
+    @Tool(name = "suggestDiaryFollowUp", description = "只有用户对已保存日记描述了新发生的操作或观察、且能唯一识别目标日记时调用。只建议，等用户确认才生成草稿。")
+    public String suggestDiaryFollowUp(Long diaryId, String evidence) {
+        diaryFollowUp = followUp(hits, messageText, diaryId, evidence);
+        return diaryFollowUp == null ? "未找到唯一目标或有效用户原话。" : "已提供补充建议，等待用户确认。";
+    }
+
+    public static MessagePayload.DiaryFollowUp followUp(List<RecallHit> hits, String message, Long diaryId, String evidence) {
+        if (hits == null || diaryId == null || message == null || evidence == null) return null;
+        String quote = evidence.strip();
+        if (quote.length() < 4 || quote.length() > 4000 || !message.contains(quote)) return null;
+        return hits.stream().filter(hit -> "diary".equals(hit.type()) && diaryId.equals(hit.id()))
+                .findFirst().map(hit -> new MessagePayload.DiaryFollowUp(diaryId, hit.title(), quote)).orElse(null);
+    }
+
+    @Tool(name = "reportInterviewEnd", description = "根据上下文判断采访能否自然收尾。用户仍在叙述或请求帮助时填 false；用户结束话题，或做法与实际观察已经说清且追问帮助不大时填 true。未解决也可以收尾。")
     public String reportInterviewEnd(@ToolParam(description = "用户是否结束本次采访") boolean ended) {
         interviewEnded = ended;
         return "已接收本轮采访状态。";
@@ -394,6 +422,8 @@ public class TurnTools {
     }
 
     public void apply(MessagePayload payload) {
+        payload.setDiaryFollowUp(diaryFollowUp);
+        payload.setDiaryRevision(diaryRevision);
         payload.setSupplement(supplement);
         payload.setLinks(List.copyOf(links));
         payload.setRefs(List.copyOf(refs));

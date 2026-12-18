@@ -36,17 +36,23 @@
           v-for="item in merged"
           :key="item.key"
           class="list-row"
-          @click="open(item)"
+          @click="item.parts ? undefined : open(item)"
         >
           <div class="title">
             <b>{{ item.title }}</b>
-            <span class="tag origin-inline" :class="{ accent: item.accent }">{{ item.badge }}</span>
+            <span v-if="!item.parts" class="tag origin-inline" :class="{ accent: item.accent }">{{ item.badge }}</span>
           </div>
           <div class="meta">
             <span>{{ item.time }}</span>
             <span>{{ item.source }}</span>
           </div>
-          <button class="icon-btn row-delete" title="删除草稿" @click.stop="remove(item)">✕</button>
+          <div v-if="item.parts" class="row" style="gap: 6px">
+            <span v-for="part in item.parts" :key="part.key" class="row">
+              <button class="btn sm" @click.stop="open(part)">{{ part.badge }}</button>
+              <button class="icon-btn" :aria-label="'删除' + part.badge" @click.stop="remove(part)">✕</button>
+            </span>
+          </div>
+          <button v-else class="icon-btn row-delete" title="删除草稿" @click.stop="remove(item)">✕</button>
         </div>
       </div>
       <EmptyHero
@@ -83,6 +89,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { discardConversationDraft } from "@/api/conversation";
+import { discardDiaryFollowUp, listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
 import { useConversationStore } from "@/stores/conversation";
 import type { ConversationListItem } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
@@ -108,6 +115,7 @@ const error = ref("");
 
 /** 手动草稿（localStorage） */
 const manual = ref<ManualDraft[]>([]);
+const followUps = ref<DiaryFollowUp[]>([]);
 
 function loadManual() {
   manual.value = listManualDrafts();
@@ -115,7 +123,7 @@ function loadManual() {
 
 interface DraftRow {
   key: string;
-  kind: "ai" | "manual";
+  kind: "ai" | "manual" | "followUp";
   id: string;
   title: string;
   time: string;
@@ -124,6 +132,9 @@ interface DraftRow {
   accent: boolean;
   source: string;
   manualType?: ManualDraftType;
+  diaryId?: string;
+  conversationId?: number;
+  parts?: DraftRow[];
 }
 
 /** AI 草稿与手动草稿合并为一份列表，仅以徽标区分来源 */
@@ -151,13 +162,37 @@ const merged = computed<DraftRow[]>(() => {
       title: d.title,
       time: `${relative(d.savedAt)}保存`,
       sortKey: d.savedAt,
-      badge: d.type === "knowledge" ? "知识" : "日记",
+      badge: d.payload.diaryId ? "手动编辑" : d.type === "knowledge" ? "知识" : "日记",
       accent: false,
       source: d.type === "knowledge" ? "来自新建知识" : "来自写日记",
       manualType: d.type,
+      diaryId: d.payload.diaryId ? String(d.payload.diaryId) : undefined,
     }),
   );
-  return [...ai, ...mine].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+  const supplements: DraftRow[] = followUps.value.map((item) => ({
+    key: `follow-up-${item.id}`, kind: "followUp", id: String(item.id), title: item.title,
+    time: relative(item.createdAt), sortKey: item.createdAt, badge: "AI 补充", accent: true,
+    source: "", diaryId: String(item.diaryId), conversationId: item.conversationId,
+  }));
+  const rows = [...ai];
+  const grouped = new Map<string, DraftRow>();
+  for (const item of [...mine, ...supplements]) {
+    if (!item.diaryId) {
+      rows.push(item);
+      continue;
+    }
+    const existing = grouped.get(item.diaryId);
+    if (existing?.parts) {
+      existing.parts.push(item);
+      if (item.sortKey > existing.sortKey) {
+        existing.time = item.time;
+        existing.sortKey = item.sortKey;
+      }
+    } else {
+      grouped.set(item.diaryId, { ...item, key: `diary-${item.diaryId}`, source: "", parts: [item] });
+    }
+  }
+  return [...rows, ...grouped.values()].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
 });
 
 function isAutoReview(item: ConversationListItem) {
@@ -165,13 +200,17 @@ function isAutoReview(item: ConversationListItem) {
 }
 
 function open(item: DraftRow) {
+  if (item.kind === "followUp") {
+    router.push({ path: `/c/${item.conversationId}`, query: { followUp: item.id } });
+    return;
+  }
   if (item.kind === "ai") {
     router.push(`/diaries/draft/${item.id}`);
     return;
   }
   // 手动草稿：日记回写日记页，知识回新建知识页恢复
   router.push({
-    path: item.manualType === "knowledge" ? "/knowledge/new" : "/diaries/new",
+    path: item.diaryId ? `/diaries/${item.diaryId}/edit` : item.manualType === "knowledge" ? "/knowledge/new" : "/diaries/new",
     query: { restoreDraft: item.id },
   });
 }
@@ -196,6 +235,10 @@ async function confirmRemove() {
       await discardConversationDraft(item.id);
       ui.toast("草稿已删除，对话已保留");
       await load(true);
+    } else if (item.kind === "followUp") {
+      await discardDiaryFollowUp(Number(item.id));
+      await load(true);
+      ui.toast("已放弃 AI 补充");
     } else {
       removeManualDraft(item.id);
       loadManual();
@@ -213,7 +256,8 @@ async function confirmRemove() {
 async function load(silent = false) {
   if (!silent) loading.value = true;
   try {
-    await conversations.refresh();
+    const [, supplements] = await Promise.all([conversations.refresh(), listDiaryFollowUps()]);
+    followUps.value = supplements;
     error.value = "";
   } catch (err) {
     if (!silent) error.value = errorMessage(err, "草稿列表加载失败");

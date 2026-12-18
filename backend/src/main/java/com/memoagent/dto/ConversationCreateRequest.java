@@ -6,4 +6,5 @@ import lombok.Data;
 public class ConversationCreateRequest {
 
     private String opening;
+    private Long sourceDiaryId;
 }

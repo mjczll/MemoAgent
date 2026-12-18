@@ -6,6 +6,7 @@
       <div class="row between wrap">
         <div style="min-width: 260px">
           <h1 class="h1" style="margin-bottom: 8px">{{ item.title }}</h1>
+          <span v-if="item.needsValidation" class="tag">待验证</span>
           <div class="row wrap small faint">
             <span>{{ item.domain }}</span>
             <span>{{ item.createdAt.slice(0, 10) }} 沉淀</span>

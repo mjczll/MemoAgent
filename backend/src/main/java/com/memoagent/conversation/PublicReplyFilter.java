@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 public final class PublicReplyFilter {
     private static final Pattern THINK = Pattern.compile("(?is)<(?:think|thinking)\\b[^>]*>.*?(?:</(?:think|thinking)\\s*>|$)");
     private static final Pattern INTERNAL = Pattern.compile(
-            "(?i)(?:bindEvent|offerOrganize|reportInterviewEnd|linkKnowledge|citeRecords|supplementKnowledge)\\s*\\("
+            "(?i)(?:bindEvent|offerOrganize|reportInterviewEnd|suggestDiaryFollowUp|suggestDiaryRevision|linkKnowledge|citeRecords|supplementKnowledge)\\s*\\("
             + "|用户只(?:说|讲|提供)|(?:满足|不满足|需要判断|判断是否).{0,12}准入"
             + "|正文(?:不要|不能|只需|应该)|我(?:该|应该|需要)(?:说一句|回复|调用)"
             + "|后端会校验|^\\s*(?:need (?:a )?title|analysis:|思考过程[:：])");

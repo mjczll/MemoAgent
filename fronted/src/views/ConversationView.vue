@@ -19,6 +19,7 @@
           <template v-if="store.loadingOlder">正在载入更早的消息…</template>
           <button v-else type="button" class="link-btn sm" @click="loadOlder">载入更早的消息</button>
         </div>
+        <DiaryFollowUpCard v-if="unloadedFollowUp" :item="unloadedFollowUp" @saved="putFollowUp" />
         <template v-for="message in threadEntries" :key="message.id">
           <ChatMessage v-if="'draftPreview' in message" :message="message">
             <template #body>
@@ -60,15 +61,29 @@
             :show-who="Boolean(message.payload?.supplement)"
             :who-label="message.payload?.supplement ? '模型补充' : 'MemoAgent'"
             :typing="message.role === 'ai' && store.sending && !message.text?.trim()"
-            :typing-label="store.current ? store.retryLabels[store.current.id] : undefined"
+            :retry-progress="store.current && message.id === messages[messages.length - 1]?.id
+              ? store.retryProgress[store.current.id] : undefined"
+            @stop="store.stop()"
             @copy="copyMessage(message)"
             @fork="forkFrom(message)"
             @edit="startEdit(message)"
             @regenerate="regenerate(message)"
           >
             <template #above>
+              <div v-if="message.payload?.retrievalStatus" class="ref-pill" role="status">
+                {{ message.payload.retrievalStatus === "keyword_fallback"
+                  ? "向量检索不可用，已切换到关键词检索"
+                  : "检索暂不可用，本轮未获取旧记录候选" }}
+                <RouterLink class="link-btn sm" to="/settings">连接设置</RouterLink>
+              </div>
+              <div v-if="message.role === 'user' && message.refs.length" class="user-reference-chips">
+                <RouterLink v-for="item in message.refs" :key="item.type + ':' + item.id" class="ref-pill"
+                  :to="`/diaries/${item.id}`" @click="rememberComposer">
+                  <SvgIcon name="diary" /> {{ item.title }}
+                </RouterLink>
+              </div>
               <button
-                v-if="message.refs.length"
+                v-else-if="message.refs.length"
                 type="button"
                 class="ref-pill"
                 :class="{ 'is-on': refSourceId === message.id }"
@@ -76,12 +91,16 @@
                 @click="openRefDrawer(message.id, message.refs)"
               >
                 <SvgIcon class="ref-pill-ico" name="search" />
-                搜索到 {{ message.refs.length }} 条相关引用
+                {{ message.role === "user" ? "已引用" : "搜索到" }} {{ message.refs.length }} 条{{ message.role === "user" ? "日记" : "相关引用" }}
               </button>
             </template>
 
             <!-- 知识确认已移到整理草稿页「知识关联」区：对话流里的补充与关联只作内容展示，不再要求点同意 -->
           </ChatMessage>
+          <template v-if="typeof message.id === 'number'">
+            <DiaryFollowUpCard v-for="followUp in followUpsByMessage.get(message.id) ?? []"
+              :key="followUp.id" :item="followUp" @saved="putFollowUp" />
+          </template>
         </template>
         </div>
 
@@ -110,10 +129,23 @@
         </button>
         <RecordChangeChoice
           v-if="recordChange"
+          :key="revisionMessageId"
           :intent="recordChange"
           @cancel="cancelRecordChange"
           @saved="finishRecordChange"
+          @preview="rememberRevision"
         />
+        <section v-else-if="followUpOffer" class="composer-choice" aria-label="补充原日记">
+          <div class="choice-copy">
+            <b>要补充到《{{ followUpOffer.title }}》吗？</b>
+          </div>
+          <div class="choice-actions">
+            <button class="btn sm" :disabled="creatingFollowUp" @click="dismissFollowUp">继续聊</button>
+            <button class="btn sm primary" :disabled="creatingFollowUp" @click="confirmFollowUp">
+              {{ creatingFollowUp ? "生成中…" : "生成补充草稿" }}
+            </button>
+          </div>
+        </section>
         <section v-else-if="canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
             <div class="choice-copy">
               <b>{{ drafting ? "正在整理草稿…" : "要整理这次的内容吗？" }}</b>
@@ -124,12 +156,8 @@
               <button type="button" class="btn sm primary" @click="organize">生成草稿</button>
             </div>
         </section>
-        <div v-if="isCommitted" class="row" style="justify-content: center; gap: 10px; padding: 8px 0">
-          <button v-if="store.current?.committedDiaryId" type="button" class="btn sm"
-            @click="router.push(`/diaries/${store.current.committedDiaryId}/edit`)">补充已保存日记</button>
-          <button type="button" class="btn sm" @click="router.push('/')">开始新对话</button>
-        </div>
-        <div v-if="!isCommitted" class="dock-composer">
+        <div class="dock-composer">
+          <DiaryReferencePicker :selected="diaryReferences" @select="diaryReferences.push($event)" @remove="removeDiaryReference" @open-diary="rememberComposer" />
           <textarea
             ref="composerRef"
             v-model="input"
@@ -137,6 +165,7 @@
             placeholder="给 MemoAgent 发送消息"
             :disabled="drafting"
             @keydown.enter.exact.prevent="submitThread"
+            @keydown.backspace="removeLastDiaryReference"
             @input="autosize"
           />
           <button
@@ -185,12 +214,14 @@
       <p>和 AI 聊聊就好。讲一件事，或问问过去的记录，再整理成日记、经验和知识。</p>
       <RecordChangeChoice v-if="recordChange" :intent="recordChange" @cancel="cancelRecordChange" @saved="finishRecordChange" />
       <div class="dock-composer">
+        <DiaryReferencePicker below :selected="diaryReferences" @select="diaryReferences.push($event)" @remove="removeDiaryReference" @open-diary="rememberComposer" />
         <textarea
           ref="composerRef"
           v-model="input"
           rows="1"
           placeholder="给 MemoAgent 发送消息"
           @keydown.enter.exact.prevent="submitHome"
+          @keydown.backspace="removeLastDiaryReference"
           @input="autosize"
         />
         <button
@@ -208,6 +239,10 @@
   </div>
 </template>
 
+<script lang="ts">
+const composerOnReturn = new Map<string, { text: string; references: { id: string; title: string }[] }>();
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -217,7 +252,11 @@ import type { ConversationMessage, ConversationRef } from "@/api/conversation";
 
 import RecordChangeChoice from "@/components/chat/RecordChangeChoice.vue";
 import { detectRecordChange, type RecordChangeIntent } from "@/api/recordChange";
+import { getDiary } from "@/api/diary";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
+import DiaryReferencePicker from "@/components/chat/DiaryReferencePicker.vue";
+import DiaryFollowUpCard from "@/components/chat/DiaryFollowUpCard.vue";
+import { createDiaryFollowUp, listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
 import MessageRail from "@/components/chat/MessageRail.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
 import { useConversationStore } from "@/stores/conversation";
@@ -230,12 +269,40 @@ const store = useConversationStore();
 const library = useLibraryStore();
 const ui = useUiStore();
 const input = ref("");
+const diaryReferences = ref<{ id: string; title: string }[]>([]);
+const returningComposer = composerOnReturn.get(route.fullPath);
+if (returningComposer) {
+  input.value = returningComposer.text;
+  diaryReferences.value = returningComposer.references;
+  composerOnReturn.delete(route.fullPath);
+}
+
+function rememberComposer() {
+  composerOnReturn.set(route.fullPath, { text: input.value, references: [...diaryReferences.value] });
+}
+function removeDiaryReference(id: string) {
+  diaryReferences.value = diaryReferences.value.filter(item => item.id !== id);
+}
+
+function removeLastDiaryReference(event: KeyboardEvent) {
+  if (event.isComposing || !diaryReferences.value.length) return;
+  const field = event.currentTarget;
+  if (!(field instanceof HTMLTextAreaElement) || field.selectionStart !== 0 || field.selectionEnd !== 0) return;
+  event.preventDefault();
+  diaryReferences.value.pop();
+}
 /** 首页创建对话的防连点锁，和「当前会话是否在输出」无关 */
 const starting = ref(false);
 const composerRef = ref<HTMLTextAreaElement | null>(null);
 const drafting = ref(false);
 const dismissedDraftChoices = new Set<string>();
 const recordChange = ref<RecordChangeIntent | null>(null);
+const revisionMessageId = ref(0);
+const workingRevision = ref<{ diaryId: number; fields: Record<string, string> } | null>(null);
+const savedDiaryPreview = ref<{ id: string; title: string; content: string; summary: string } | null>(null);
+const followUps = ref<DiaryFollowUp[]>([]);
+const creatingFollowUp = ref(false);
+const dismissedFollowUps = ref(new Set<number>());
 const scrollRef = ref<HTMLElement | null>(null);
 
 /** 往上翻了就浮出「回到底部」按钮，回到底部自动收起 */
@@ -325,6 +392,68 @@ const messages = computed(() =>
     })),
 );
 
+const latestMessage = computed(() => store.current?.messages[store.current.messages.length - 1]);
+const followUpOffer = computed(() => {
+  const latest = latestMessage.value;
+  if (store.sending || !latest || dismissedFollowUps.value.has(latest.id)
+      || followUps.value.some((item) => item.messageId === latest.id)) return null;
+  return latest.payload?.diaryFollowUp;
+});
+const followUpsByMessage = computed(() => {
+  const result = new Map<number, DiaryFollowUp[]>();
+  for (const item of followUps.value) {
+    if (item.status === "discarded") continue;
+    result.set(item.messageId, [...(result.get(item.messageId) ?? []), item]);
+  }
+  return result;
+});
+const unloadedFollowUp = computed(() => followUps.value.find((item) =>
+  item.status !== "discarded" && String(item.id) === route.query.followUp
+  && !messages.value.some((message) => message.id === item.messageId)));
+
+function putFollowUp(item: DiaryFollowUp) {
+  if (store.current?.id !== item.conversationId) return;
+  followUps.value = [...followUps.value.filter((entry) => entry.id !== item.id), item];
+}
+
+function dismissFollowUp() {
+  if (latestMessage.value) dismissedFollowUps.value.add(latestMessage.value.id);
+}
+
+async function confirmFollowUp() {
+  const message = latestMessage.value;
+  if (!message || !followUpOffer.value || creatingFollowUp.value) return;
+  creatingFollowUp.value = true;
+  try {
+    putFollowUp(await createDiaryFollowUp(message.id));
+    await nextTick();
+    if (store.current?.messages.some((item) => item.id === message.id)) scrollToBottom();
+  } catch (error) {
+    ui.toast(errorMessage(error, "生成补充草稿失败"), "error");
+  } finally {
+    creatingFollowUp.value = false;
+  }
+}
+
+watch(() => store.current?.id, async (id, _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  followUps.value = [];
+  if (id == null) return;
+  try {
+    const items = await listDiaryFollowUps({ conversationId: String(id) });
+    if (active) {
+      followUps.value = [...items.filter((item) => !followUps.value.some((entry) => entry.id === item.id)), ...followUps.value];
+      if (route.query.followUp) {
+        await nextTick();
+        document.getElementById(`follow-up-${String(route.query.followUp)}`)?.scrollIntoView({ block: "nearest" });
+      }
+    }
+  } catch (error) {
+    if (active && route.query.followUp) ui.toast(errorMessage(error, "补充草稿加载失败"), "error");
+  }
+}, { immediate: true });
+
 const threadEntries = computed(() => {
   const current = store.current;
   const draft = current?.draft;
@@ -342,7 +471,8 @@ const threadEntries = computed(() => {
     id: `draft-${current.id}`,
     role: "ai" as const,
     text: "",
-    draftPreview: draft,
+    draftPreview: savedDiaryPreview.value?.id === String(current.committedDiaryId)
+      ? { ...draft, ...savedDiaryPreview.value } : draft,
     saved,
     to: saved ? `/diaries/${current.committedDiaryId}/edit` : `/diaries/draft/${current.id}`,
   };
@@ -364,16 +494,20 @@ const canDraft = computed(() => {
     || (latest.payload?.ready && latest.payload.readyBasis === "EXPLICIT"));
 });
 
-/** 已整理提交的对话进入只读态：不再接收消息，杜绝「打字却开出新对话」的双对话 bug */
-const isCommitted = computed(() => store.current?.status === "committed");
-
 /** 按内容高度调整输入框，到 CSS 的 max-height 就停住，超出部分改为内部滚动 */
 function applySize(el: HTMLTextAreaElement) {
+  const composer = el.closest(".dock-composer");
+  if (!composer) return;
+  // 始终以单行布局的可用宽度判断换行，避免展开后因变宽反复收起。
+  composer.classList.remove("is-multiline");
   el.style.height = "auto";
-  const max = Number.parseFloat(getComputedStyle(el).maxHeight) || 160;
-  el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-  // 留 1px 容差，避免小数像素在刚好等于上限时闪出滚动条
-  el.style.overflowY = el.scrollHeight > max + 1 ? "auto" : "hidden";
+  el.style.overflowY = "hidden";
+  const style = getComputedStyle(el);
+  const singleLineHeight = Number.parseFloat(style.lineHeight)
+    + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+  composer.classList.toggle("is-multiline", el.scrollHeight > singleLineHeight + 2);
+  el.style.height = `${el.scrollHeight}px`;
+  el.style.overflowY = el.scrollHeight > el.clientHeight + 1 ? "auto" : "hidden";
 }
 
 function autosize(event: Event) {
@@ -385,6 +519,8 @@ function resizeComposer() {
   const el = composerRef.value;
   if (el) applySize(el);
 }
+
+watch([composerRef, () => diaryReferences.value.length], resizeComposer, { flush: "post" });
 
 /** 发送后清空并把高度收回单行 */
 async function resetComposer() {
@@ -543,9 +679,10 @@ async function submitEdit(message: { id: number }) {
 
 async function submitHome() {
   const text = input.value.trim();
+  const diaryIds = diaryReferences.value.map(item => Number(item.id));
   // 首页不拦截「另一条对话正在输出」：这里只为创建请求本身防连点
   if (!text || starting.value) return;
-  if (await offerRecordChange(text)) return;
+  if (!diaryIds.length && await offerRecordChange(text)) return;
   starting.value = true;
   await resetComposer();
   let id: number;
@@ -558,11 +695,17 @@ async function submitHome() {
     }
     return;
   }
+  if (diaryIds.length) {
+    const outgoing = store.current?.messages[0];
+    if (outgoing?.role === "user") outgoing.payload = {
+      refs: diaryReferences.value.map(item => ({ type: "diary", id: Number(item.id), title: item.title })),
+    };
+  }
   // 创建完成就解锁：首页和对话页是同一个组件，路由切换不会重置状态，
   // 若把锁挂到整段回复结束，回到首页时按钮会一直停在禁用/停止态
   starting.value = false;
   await router.push(`/c/${id}`);
-  void store.deliver(id, text).catch((error) => {
+  void store.deliver(id, text, diaryIds).catch((error) => {
     if (!isAbortError(error)) {
       ui.toast(errorMessage(error, "发送失败"), "error");
     }
@@ -572,16 +715,27 @@ async function submitHome() {
 async function submitThread() {
   if (drafting.value) return;
   const text = input.value.trim();
+  const diaryIds = diaryReferences.value.map(item => Number(item.id));
   if (!text || store.sending) return;
-  if (await offerRecordChange(text)) return;
-  // 已提交对话就地拦截：不清输入框，由用户决定是否开新对话（后端同样会拒绝）
-  if (isCommitted.value) {
-    ui.toast("这次对话已经保存，继续记录请开新对话", "error");
+  if (/^(?:(?:请|帮我)[，,\s]*)?(?:开始|开启|新建|另开|开)(?:一个|一条)?(?:新)?对话[。！!\s]*$/.test(text)) {
+    await resetComposer();
+    await router.push("/");
     return;
   }
+  if (!diaryIds.length && await offerRecordChange(text)) return;
   await resetComposer();
   try {
-    await store.send(text);
+    await store.send(text, diaryIds, diaryReferences.value.map(item => item.title));
+    diaryReferences.value = [];
+    const reply = store.current?.messages[store.current.messages.length - 1];
+    const proposal = reply?.payload?.diaryRevision;
+    if (proposal && reply) {
+      revisionMessageId.value = reply.id;
+      recordChange.value = {
+        operation: "revise", instruction: proposal.evidence, keyword: proposal.title, diaryId: proposal.diaryId,
+        workingCopy: workingRevision.value?.diaryId === proposal.diaryId ? workingRevision.value.fields : undefined,
+      };
+    }
   } catch (error) {
     if (isAbortError(error)) return;
     ui.toast(errorMessage(error, "发送失败"), "error");
@@ -589,6 +743,7 @@ async function submitThread() {
 }
 
 async function offerRecordChange(text: string) {
+  if (store.current?.committedDiaryId || workingRevision.value) return false;
   const intent = detectRecordChange(text);
   if (!intent) return false;
   recordChange.value = intent;
@@ -604,8 +759,31 @@ function cancelRecordChange() {
 
 function finishRecordChange(message: string) {
   recordChange.value = null;
+  workingRevision.value = null;
   ui.toast(message);
+  void refreshSavedDiaryPreview();
 }
+
+function rememberRevision(fields: Record<string, string>) {
+  const id = recordChange.value?.diaryId;
+  if (id) workingRevision.value = { diaryId: id, fields };
+}
+
+async function refreshSavedDiaryPreview() {
+  const diaryId = store.current?.committedDiaryId;
+  if (!diaryId) return;
+  try {
+    const diary = await getDiary(String(diaryId));
+    if (store.current?.committedDiaryId === diaryId) savedDiaryPreview.value = diary;
+  } catch {
+    // 详情暂不可用时保留原对话中的预览。
+  }
+}
+
+watch(() => store.current?.committedDiaryId, () => {
+  savedDiaryPreview.value = null;
+  void refreshSavedDiaryPreview();
+}, { immediate: true });
 
 function dismissDraftChoice() {
   if (draftChoiceKey.value) {
@@ -628,7 +806,9 @@ async function organize() {
 }
 
 watch(() => route.fullPath, () => {
+  diaryReferences.value = [];
   recordChange.value = null;
+  workingRevision.value = null;
 });
 
 async function syncRoute() {
@@ -943,6 +1123,7 @@ function syncViewportHeight(): void {
 }
 
 .dock-composer {
+  position: relative;
   width: min(720px, 100%);
   margin: 0 auto;
   display: flex;
@@ -954,6 +1135,9 @@ function syncViewportHeight(): void {
   background: var(--surface);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
+
+.user-reference-chips { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.user-reference-chips .ref-pill { text-decoration: none; overflow-wrap: anywhere; }
 
 .dock-composer textarea {
   flex: 1;
@@ -974,6 +1158,27 @@ function syncViewportHeight(): void {
 
 .dock-composer textarea:focus {
   outline: none;
+}
+
+.dock-composer.is-multiline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 6px 8px;
+  padding: 10px 10px 8px 12px;
+  border-radius: 22px;
+}
+
+.dock-composer.is-multiline textarea {
+  grid-area: 1 / 1 / 2 / 3;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(248px, 38dvh);
+  padding: 4px 6px;
+}
+
+.dock-composer.is-multiline .dock-send {
+  grid-area: 2 / 2;
 }
 
 .dock-send {

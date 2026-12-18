@@ -393,7 +393,7 @@
     <!-- 离开确认：新建改过内容问是否存草稿；编辑已有日记改过内容提示放弃修改（均为页内弹窗，不用浏览器 confirm） -->
     <ModalDialog
       v-model="showCloseConfirm"
-      :title="isEdit ? '放弃未保存的修改？' : '是否保存为草稿？'"
+      title="是否保存为草稿？"
       variant="confirm"
       width="420px"
     >
@@ -410,8 +410,8 @@
           <button v-if="isEdit" class="btn danger sm" @click="discardEdit">放弃修改并离开</button>
           <template v-else>
             <button class="btn sm" @click="discardDraft">不保存</button>
-            <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
           </template>
+          <button class="btn primary sm" @click="saveAsDraft">保存为草稿</button>
         </div>
       </template>
     </ModalDialog>
@@ -423,7 +423,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
 import { generateDiary, type ExperienceCandidate } from "@/api/diary";
-import { getManualDraft, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
+import { getManualDraft, listManualDrafts, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
 import { createExperience } from "@/api/experience";
 import { semanticSearch, type HitKind } from "@/api/search";
 import ModalDialog from "@/components/base/ModalDialog.vue";
@@ -996,6 +996,16 @@ onMounted(async () => {
   relatedList.value = loadLinkedItems(diary);
   // 已沉淀的经验卡与挂载的知识装进可编辑卡片（草稿页同款），保存时同步更新
   loadEditableAssets(diary);
+  const draftId = String(route.query.restoreDraft ?? "");
+  const pending = draftId ? getManualDraft(draftId) : undefined;
+  if (pending?.type === "diary" && String(pending.payload.diaryId) === String(diary.id)) {
+    form.title = String(pending.payload.title ?? diary.title);
+    form.date = String(pending.payload.date ?? diary.date);
+    form.summary = String(pending.payload.summary ?? diary.summary);
+    form.content = String(pending.payload.content ?? diary.content);
+    tags.value = String(pending.payload.tags ?? "").split(",").filter(Boolean);
+    restoredDraftId.value = draftId;
+  }
   // nextTick：等表单回填渲染完，基线才是稳定态
   void nextTick(() => {
     baseline.value = takeSnapshot();
@@ -1059,6 +1069,12 @@ function saveAsDraft() {
     ...(experiences.length ? { experiences: JSON.stringify(experiences) } : {}),
     ...(knowledges.length ? { knowledges: JSON.stringify(knowledges) } : {}),
   };
+  if (isEdit.value) {
+    payload.diaryId = String(route.params.id);
+    // 日记正文的手动草稿独立于已保存的关联和经验编辑。
+    delete payload.experiences;
+    delete payload.knowledges;
+  }
   if (restoredDraftId.value) {
     // 从草稿恢复后再存：覆盖原草稿，不产生重复条目，然后回草稿中心
     updateManualDraft(restoredDraftId.value, "diary", form.title, payload);
@@ -1066,8 +1082,13 @@ function saveAsDraft() {
     router.push("/drafts");
     return;
   }
-  saveManualDraft("diary", form.title, payload);
-  goBack();
+  const existing = payload.diaryId
+    ? listManualDrafts().find((item) => item.type === "diary" && item.payload.diaryId === payload.diaryId)
+    : undefined;
+  if (existing) updateManualDraft(existing.id, "diary", form.title, payload);
+  else saveManualDraft("diary", form.title, payload);
+  if (isEdit.value) router.push("/drafts");
+  else goBack();
   ui.toast("已存入草稿中心");
 }
 
@@ -1254,7 +1275,7 @@ async function save() {
       // 新增关联已落库，卡片从「待挂载」转正
       for (const item of editKnowledges.value) item.added = false;
     }
-    if (!isEdit.value && restoredDraftId.value) {
+    if (restoredDraftId.value) {
       // 草稿已正式落库，删除草稿记录
       removeManualDraft(restoredDraftId.value);
       restoredDraftId.value = "";

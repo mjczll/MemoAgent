@@ -45,6 +45,8 @@ import com.memoagent.exception.BusinessException;
 import com.memoagent.vo.ConversationMessagesVO;
 import com.memoagent.mapper.ConversationMapper;
 import com.memoagent.mapper.ConversationMessageMapper;
+import com.memoagent.mapper.DiaryFollowUpMapper;
+import com.memoagent.entity.DiaryFollowUp;
 import com.memoagent.service.ConversationService;
 import com.memoagent.service.DiaryService;
 import com.memoagent.service.StreamTurnBuffer;
@@ -117,6 +119,7 @@ public class ConversationServiceImpl implements ConversationService {
     /** 流式内容缓冲与活跃轮注册表：断线续播的两大件（Redis 故障时整体降级） */
     private final StreamTurnBuffer buffer;
     private final StreamTurnRegistry registry;
+    private final DiaryFollowUpMapper diaryFollowUps;
 
     /** 续播轮询线程池；名字注入而非构造注入（无 lombok.config，@Qualifier 不会被 Lombok 复制） */
     @Resource(name = "resumeExecutor")
@@ -124,11 +127,19 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationDetailVO create(ConversationCreateRequest request) {
+        var sourceDiary = request == null || request.getSourceDiaryId() == null
+                ? null : diaryService.get(request.getSourceDiaryId());
         Conversation conversation = new Conversation();
         conversation.setUserId(CurrentUser.id());
         conversation.setTitle(DEFAULT_TITLE);
         conversation.setStatus(ACTIVE);
         conversationMapper.insert(conversation);
+        if (sourceDiary != null) {
+            MessagePayload payload = new MessagePayload();
+            payload.setSourceDiaryId(sourceDiary.getId());
+            insertMessage(conversation.getId(), ASSISTANT, TurnSanitizer.RECALL,
+                    "可以继续聊《" + sourceDiary.getTitle() + "》。", payload);
+        }
         if (request != null && StringUtils.hasText(request.getOpening())) {
             // 刻意不开事务：sendText 里有 embedding 和聊天模型两次外部调用，
             // 占着事务会把 MySQL 连接和行锁挂满整个模型时长（流式路径本来就没有事务，行为一致）
@@ -313,8 +324,24 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public SseEmitter stream(Long id, String text) {
-        Conversation conversation = requireOpen(id);
-        Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
+        return stream(id, text, List.of());
+    }
+
+    @Override
+    public SseEmitter stream(Long id, String text, List<Long> diaryIds) {
+        Conversation conversation = requireOwned(id);
+        MessagePayload attachments = new MessagePayload();
+        if (diaryIds != null && !diaryIds.isEmpty()) {
+            attachments.setRefs(diaryIds.stream().distinct().map(diaryService::get).map(diary -> {
+                var ref = new MessagePayload.RefPayload();
+                ref.setType("diary");
+                ref.setId(diary.getId());
+                ref.setTitle(diary.getTitle());
+                return ref;
+            }).toList());
+        }
+        Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text,
+                attachments.getRefs().isEmpty() ? null : attachments);
         return runTurn(conversation, text, userMessageId);
     }
 
@@ -489,6 +516,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 一轮生成在内存里的完整上下文：注册、停止、断连判断、收尾落库都围着它转 */
     private static final class ActiveTurn {
+        String retrievalStatus;
         final String turnId;
         final Conversation conversation;
         final SseEmitter emitter;
@@ -498,7 +526,7 @@ public class ConversationServiceImpl implements ConversationService {
         final StringBuilder published = new StringBuilder();
         boolean interviewPreview;
         com.memoagent.conversation.PublicReplyFilter outputFilter = new com.memoagent.conversation.PublicReplyFilter();
-        boolean modelTimedOut;
+        boolean modelRetriesExhausted;
         final AtomicReference<Disposable> subscription = new AtomicReference<>();
         final AtomicBoolean finished = new AtomicBoolean(false);
         final AtomicBoolean stopRequested = new AtomicBoolean(false);
@@ -536,12 +564,12 @@ public class ConversationServiceImpl implements ConversationService {
         }
         touch(conversation);
         List<String> keywords = ConversationRecall.keywords(text);
-        List<RecallHit> hits = conversationRecall.find(text);
+        MessagePayload retrieval = new MessagePayload();
+        List<RecallHit> hits = recallForTurn(conversation, text, retrieval::setRetrievalStatus);
         String prompt = turnPrompt(conversation.getId(), text, hits);
         // 事件归属：首轮对话（历史消息数 <= 1）或已有事件/片段记录的对话走片段级新逻辑；
         // 历史对话（无事件/片段记录）保持整条消息级归属，避免错误解释历史事件
-        int messageCount = messages(conversation.getId()).size();
-        boolean segmentMode = eventStore.hasAnyEventOrSegment(conversation.getId()) || messageCount <= 1;
+        boolean segmentMode = usesEventSegments(conversation.getId(), messages(conversation.getId()));
         Set<Long> existingEventIds = segmentMode
                 ? eventStore.eventIds(conversation.getId())
                 : EventAttribution.existingEventIds(messages(conversation.getId()));
@@ -557,6 +585,7 @@ public class ConversationServiceImpl implements ConversationService {
         boolean buffered = buffer.start(conversation.getId(), turnId);
         SseEmitter emitter = new SseEmitter(300_000L);
         ActiveTurn turn = new ActiveTurn(turnId, conversation, emitter, tools, keywords, buffered, userMessageId, text, segmentMode);
+        turn.retrievalStatus = retrieval.getRetrievalStatus();
 
         // 用户主动停止：dispose 订阅 + 半截内容落库。error 回调里的取消异常也会走到这，finished 标志防重入
         Runnable stopAction = () -> {
@@ -572,7 +601,10 @@ public class ConversationServiceImpl implements ConversationService {
 
         // 先把 turnId 发给前端——这是断线续播的钥匙；发失败说明连接本来就有问题
         try {
-            emitter.send(SseEmitter.event().name("start").data(writeJson(java.util.Map.of("turnId", turnId))));
+            var start = new java.util.LinkedHashMap<String, String>();
+            start.put("turnId", turnId);
+            if (turn.retrievalStatus != null) start.put("retrievalStatus", turn.retrievalStatus);
+            emitter.send(SseEmitter.event().name("start").data(writeJson(start)));
         } catch (IOException exception) {
             turn.clientGone.set(true);
         }
@@ -603,12 +635,33 @@ public class ConversationServiceImpl implements ConversationService {
             }
         });
         int maxRetries = 5;
-        Disposable disposable = reactor.core.publisher.Flux.defer(() ->
-                        conversationModel.streamReply(prompt, turn.tools, new TurnAssetTools(assetQueryTools, turn.tools)))
+        Disposable disposable = reactor.core.publisher.Flux.defer(() -> {
+                    List<RecallHit> selected = hits.stream()
+                            .filter(hit -> "用户添加的日记引用".equals(hit.via())).toList();
+                    if (!selected.isEmpty() && text.strip().matches(
+                            "^(?:请|给我|帮我)?(?:讲讲|说说|回顾(?:一下)?|复述(?:一下)?)(?:这次经历|这件事|这篇日记|这条记录)[。！？?！\\s]*$")) {
+                        turn.tools.citeRecords(selected.stream().map(RecallHit::id).toList(), null, null);
+                        return conversationModel.streamReply(prompt + "\n本轮直接回顾用户选中的日记。"
+                                        + "对用户用第二人称，按起因、做法、结果自然讲述，正文不写日记标题。"
+                                        + "选取相关联的经验和知识补充一两点，明确区分用户实际做过的事和参考建议。"
+                                        + "实际采用其他记录时调用 citeRecords，且不要追问。",
+                                turn.tools, new TurnAssetTools(assetQueryTools, turn.tools));
+                    }
+                    return conversationModel.streamReply(prompt, turn.tools, new TurnAssetTools(assetQueryTools, turn.tools));
+                })
+                .filter(token -> !token.isEmpty())
                 .timeout(Duration.ofSeconds(25))
+                .concatWith(reactor.core.publisher.Flux.defer(() -> {
+                    String reply = StreamTextCleaner.clean(turn.visible.toString());
+                    if (turn.published.isEmpty() && !turn.tools.offeredOrganize()
+                            && !StreamTextCleaner.hasMeaningfulContent(reply)) {
+                        return reactor.core.publisher.Flux.error(new EmptyModelReply());
+                    }
+                    return reactor.core.publisher.Flux.empty();
+                }))
                 .retryWhen(reactor.util.retry.Retry.backoff(maxRetries, Duration.ofMillis(500))
                         .maxBackoff(Duration.ofSeconds(4))
-                        .filter(error -> modelTimeout(error) && turn.published.isEmpty()
+                        .filter(error -> retryableModelStream(error) && turn.published.isEmpty()
                                 && !turn.stopRequested.get() && !turn.finished.get())
                         .doBeforeRetry(retry -> {
                             turn.tools = new TurnTools(hits, text, existingEventIds);
@@ -623,7 +676,10 @@ public class ConversationServiceImpl implements ConversationService {
                                 }
                             }
                         })
-                        .onRetryExhaustedThrow((spec, retry) -> retry.failure()))
+                        .onRetryExhaustedThrow((spec, retry) -> {
+                            turn.modelRetriesExhausted = true;
+                            return retry.failure();
+                        }))
                 .subscribe(
                         token -> {
                             if (token == null || token.isEmpty()) {
@@ -659,7 +715,6 @@ public class ConversationServiceImpl implements ConversationService {
                                 return;
                             }
                             log.warn("Conversation stream failed", error);
-                            turn.modelTimedOut = modelTimeout(error);
                             finishTurn(turn, true, false);
                         },
                         () -> finishTurn(turn, false, false));
@@ -671,9 +726,27 @@ public class ConversationServiceImpl implements ConversationService {
         return emitter;
     }
 
-    private static boolean modelTimeout(Throwable error) {
+    private static final class EmptyModelReply extends RuntimeException {
+        EmptyModelReply() {
+            super("Model stream completed without public reply text");
+        }
+    }
+
+    private static boolean retryableModelStream(Throwable error) {
+        if (stopped(error)) return false;
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException) {
+            if (cause instanceof org.springframework.web.reactive.function.client.WebClientResponseException response) {
+                int status = response.getStatusCode().value();
+                return status == 408 || status == 429 || status >= 500;
+            }
+            if (cause instanceof org.springframework.ai.retry.NonTransientAiException) return false;
+            if (cause instanceof javax.net.ssl.SSLHandshakeException) {
+                // JDK HttpClient 在远端提前关闭 TLS 连接时也会抛出握手异常。
+                // 只重试已知的提前关闭，证书和协议配置错误直接返回。
+                return "Remote host terminated the handshake".equals(cause.getMessage());
+            }
+            if (cause instanceof EmptyModelReply || cause instanceof java.util.concurrent.TimeoutException
+                    || cause instanceof java.io.IOException || cause instanceof org.springframework.ai.retry.TransientAiException) {
                 return true;
             }
         }
@@ -726,7 +799,8 @@ public class ConversationServiceImpl implements ConversationService {
                 draft.getCauseCertainty(), draft.getResultStatus());
         draft.setEventId(targetEventId);
         draft.setPreviewAfterMessageId(draftPreviewAnchor(history));
-        draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || storyLines.isEmpty()
+        draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || !StringUtils.hasText(draft.getCause())
+                || !StringUtils.hasText(draft.getSolution()) || storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
         conversation.setDraftJson(writeJson(draft));
@@ -831,11 +905,13 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private ConversationDetailVO sendText(Long id, String text) {
-        Conversation conversation = requireOpen(id);
+        Conversation conversation = requireOwned(id);
         Long userMessageId = insertMessage(conversation.getId(), USER, TurnSanitizer.INTERVIEW, text, null);
-        List<RecallHit> hits = conversationRecall.find(text);
+        MessagePayload retrieval = new MessagePayload();
+        List<RecallHit> hits = recallForTurn(conversation, text, retrieval::setRetrievalStatus);
         TurnOutcome outcome = produceTurn(conversation.getId(), text, hits);
         TurnSanitizer.SanitizedTurn turn = outcome.turn();
+        turn.payload().setRetrievalStatus(retrieval.getRetrievalStatus());
         log.debug("turn attribution conversation={} message={} action={} target={} segments={} admission={}",
                 id, userMessageId, outcome.eventAction(), outcome.eventEventId(), outcome.segments(), outcome.admission());
         // 事件归属先于整理准入；非流式与流式共用同一套事件级准入规则（OrganizeReady.evaluate）
@@ -911,14 +987,16 @@ public class ConversationServiceImpl implements ConversationService {
                 return;
             }
             MessagePayload payload = new MessagePayload();
+            payload.setRetrievalStatus(turn.retrievalStatus);
             String kind = TurnSanitizer.INTERVIEW;
             boolean meaningful = StreamTextCleaner.hasMeaningfulContent(text);
             if (stopped) {
                 payload.setReady(false);
             } else if (failed) {
-                if (turn.modelTimedOut) {
-                    text = turn.published.isEmpty() ? "模型响应超时，重试后仍未收到回复。可以重新生成。"
-                            : turn.published.toString();
+                if (!turn.published.isEmpty()) {
+                    text = turn.published.toString();
+                } else if (turn.modelRetriesExhausted) {
+                    text = "已重试 5 次，仍未收到有效回复。可以点击重新生成。";
                 } else {
                     text = meaningful ? text : "这次没有得到有效回复，你刚才的话已经留下了，可以再发一次。";
                 }
@@ -990,7 +1068,7 @@ public class ConversationServiceImpl implements ConversationService {
                             mentionOrganize(payload), turn.tools.interviewEnded());
                 }
                 // 已展示的追问由 done 中的最终消息统一核对，避免把修订文案拼进同一个气泡。
-                if (!turn.interviewPreview) publishChunk(turn, text);
+                if (!turn.interviewPreview && (!failed || turn.published.isEmpty())) publishChunk(turn, text);
             }
             insertMessage(conversation.getId(), ASSISTANT, kind, text, payload,
                     payload.isOrganizeSuggested() ? conversation.getCurrentEventId() : attribution.eventId(), attribution.role());
@@ -1021,7 +1099,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    private boolean stopped(Throwable error) {
+    private static boolean stopped(Throwable error) {
         Throwable current = error;
         while (current != null) {
             if (current instanceof java.util.concurrent.CancellationException) {
@@ -1048,6 +1126,106 @@ public class ConversationServiceImpl implements ConversationService {
         return ids;
     }
 
+    private List<RecallHit> recallForTurn(Conversation conversation, String text, java.util.function.Consumer<String> status) {
+        List<RecallHit> hits = conversationRecall.findForTurn(text, status);
+        var explicit = new ArrayList<RecallHit>();
+        for (ConversationMessage message : messages(conversation.getId()).reversed()) {
+            if (!USER.equals(message.getRole())) continue;
+            for (var ref : readPayload(message.getPayloadJson()).getRefs()) {
+                if (!"diary".equals(ref.getType()) || ref.getId() == null) continue;
+                try {
+                    var diary = diaryService.get(ref.getId());
+                    explicit.add(new RecallHit("diary", diary.getId(), diary.getTitle(), diary.getContent(),
+                            diary.getSummary(), null, "用户添加的日记引用"));
+                    addDiaryReferenceContext(explicit, diary);
+                } catch (BusinessException unavailable) {
+                    // 引用的日记可能已被删除。
+                }
+            }
+            if (!explicit.isEmpty()) {
+                hits.stream().filter(hit -> explicit.stream().noneMatch(item ->
+                        item.type().equals(hit.type()) && item.id().equals(hit.id()))).toList().forEach(explicit::add);
+                return explicit;
+            }
+        }
+        if (conversation.getCommittedDiaryId() != null) {
+            Long id = conversation.getCommittedDiaryId();
+            try {
+                var diary = diaryService.get(id);
+                var contextual = new ArrayList<RecallHit>();
+                contextual.add(new RecallHit("diary", id, diary.getTitle(), diary.getContent(),
+                        diary.getSummary(), null, "本对话已保存的日记"));
+                hits.stream().filter(hit -> !("diary".equals(hit.type()) && id.equals(hit.id()))).forEach(contextual::add);
+                return contextual;
+            } catch (BusinessException unavailable) {
+                return hits;
+            }
+        }
+        for (ConversationMessage message : messages(conversation.getId()).reversed()) {
+            if (!ASSISTANT.equals(message.getRole())) continue;
+            MessagePayload payload = readPayload(message.getPayloadJson());
+            Long diaryId = payload.getSourceDiaryId();
+            if (diaryId == null) {
+                List<MessagePayload.RefPayload> diaries = payload.getRefs().stream()
+                        .filter(ref -> "diary".equals(ref.getType())).toList();
+                if (diaries.size() == 1) diaryId = diaries.getFirst().getId();
+                if (diaries.size() > 1) break;
+            }
+            if (diaryId == null) continue;
+            Long contextId = diaryId;
+            try {
+                var diary = diaryService.get(diaryId);
+                String supplement = diaryFollowUps.selectList(Wrappers.<DiaryFollowUp>lambdaQuery()
+                                .eq(DiaryFollowUp::getDiaryId, diaryId).eq(DiaryFollowUp::getUserId, CurrentUser.id())
+                                .eq(DiaryFollowUp::getStatus, "saved").orderByDesc(DiaryFollowUp::getId).last("limit 5"))
+                        .reversed().stream().map(DiaryFollowUp::getContent)
+                        .collect(java.util.stream.Collectors.joining("\n"));
+                String source = diary.getContent();
+                if (StringUtils.hasText(supplement)) source = source + "\n\n已保存的后续：\n" + supplement;
+                List<RecallHit> contextual = new ArrayList<>();
+                contextual.add(new RecallHit("diary", diaryId, diary.getTitle(), source,
+                        diary.getSummary(), null, "本对话已引用"));
+                hits.stream().filter(hit -> !"diary".equals(hit.type()) || !contextId.equals(hit.id()))
+                        .forEach(contextual::add);
+                return contextual;
+            } catch (BusinessException unavailable) {
+                break;
+            }
+        }
+        return hits;
+    }
+
+    private void addDiaryReferenceContext(List<RecallHit> context, com.memoagent.vo.DiaryDetailVO diary) {
+        Set<Long> knowledgeIds = new LinkedHashSet<>();
+        if (diary.getKnowledgeIds() != null) knowledgeIds.addAll(diary.getKnowledgeIds());
+        if (diary.getExperienceIds() != null) {
+            for (Long id : diary.getExperienceIds().stream().limit(2).toList()) {
+                try {
+                    var experience = experienceService.get(id);
+                    if (context.stream().noneMatch(hit -> "experience".equals(hit.type()) && id.equals(hit.id()))) {
+                        context.add(new RecallHit("experience", id, experience.getTitle(),
+                                java.util.Objects.toString(experience.getSolution(), "") + "\n"
+                                        + java.util.Objects.toString(experience.getLesson(), ""),
+                                experience.getLesson(), null, "日记关联经验"));
+                    }
+                    if (experience.getKnowledgeIds() != null) knowledgeIds.addAll(experience.getKnowledgeIds());
+                } catch (BusinessException unavailable) {
+                    // 旧关联的目标记录可能已删除。
+                }
+            }
+        }
+        for (Long id : knowledgeIds.stream().limit(2).toList()) {
+            if (context.stream().anyMatch(hit -> "knowledge".equals(hit.type()) && id.equals(hit.id()))) continue;
+            try {
+                var knowledge = knowledgeService.get(id);
+                context.add(new RecallHit("knowledge", id, knowledge.getTitle(), knowledge.getContent(),
+                        knowledge.getSummary(), null, "日记关联知识"));
+            } catch (BusinessException unavailable) {
+                // 旧关联的目标记录可能已删除。
+            }
+        }
+    }
+
     private record TurnOutcome(TurnSanitizer.SanitizedTurn turn, String eventAction, Long eventEventId,
                                List<EventSegmentSpec> segments, OrganizeReady.Admission admission, Boolean interviewEnded) {
     }
@@ -1062,6 +1240,8 @@ public class ConversationServiceImpl implements ConversationService {
         try {
             TurnReply reply = conversationModel.reply(turnPrompt(conversationId, text, hits));
             TurnSanitizer.SanitizedTurn turn = TurnSanitizer.finish(reply, hits);
+            turn.payload().setDiaryFollowUp(TurnTools.followUp(hits, text, reply.getFollowUpDiaryId(), reply.getFollowUpEvidence()));
+            turn.payload().setDiaryRevision(TurnTools.revision(hits, text, reply.getRevisionDiaryId()));
             List<EventSegmentSpec> segments = reply.getSegments() == null ? List.of() : reply.getSegments();
             OrganizeReady.Admission admission = reply.isReady()
                     ? new OrganizeReady.Admission(reply.getReadyTargetEventId(), reply.getReadyBasis(),
@@ -1132,7 +1312,7 @@ public class ConversationServiceImpl implements ConversationService {
         diaryRequest.setRelatedDiaryIds(request == null ? null : request.getRelatedDiaryIds());
         DiaryDetailVO diary = diaryService.create(diaryRequest);
 
-        // 四项齐全才生成经验卡。仅日记的草稿仍保留原始经历与已确认的独立知识。
+        // 有可复用收获时可附经验，具体原因和解决尝试允许留空。
         boolean withExperience = draft.hasCompleteExperience();
 
         CommitResult result = new CommitResult();
@@ -1144,6 +1324,8 @@ public class ConversationServiceImpl implements ConversationService {
             experienceRequest.setTitle(Texts.truncate(draft.getTitle(), 200));
             experienceRequest.setProblem(trimOrEmpty(draft.getProblem()));
             experienceRequest.setCause(trimOrEmpty(draft.getCause()));
+            experienceRequest.setNeedsValidation(draft.isNeedsValidation()
+                    || !StringUtils.hasText(draft.getSolutionEvidence()) || !StringUtils.hasText(draft.getResultEvidence()));
             experienceRequest.setSolution(trimOrEmpty(draft.getSolution()));
             experienceRequest.setLesson(trimOrEmpty(draft.getLesson()));
             experienceRequest.setDomain(draft.getDomain());
@@ -1321,7 +1503,12 @@ public class ConversationServiceImpl implements ConversationService {
         if (request.getDomain() != null) {
             draft.setDomain(request.getDomain().trim());
         }
-        // 四件套允许显式清空（自动提炼关闭时前端传空串，提交后不产经验卡）
+        if (request.getDiaryOnly() != null) draft.setDiaryOnly(request.getDiaryOnly());
+        if (Boolean.TRUE.equals(request.getAcceptSuggestedLesson())
+                && StringUtils.hasText(draft.getSuggestedLesson())) {
+            draft.setNeedsValidation(true);
+        }
+        // 手动编辑时允许显式清空各字段。
         if (request.getProblem() != null) {
             draft.setProblem(request.getProblem().trim());
         }
@@ -1380,7 +1567,9 @@ public class ConversationServiceImpl implements ConversationService {
                     prompt.append("｜").append(hit.excerpt());
                 }
                 // 扩展出来的关联日记不是向量直接命中，标明来源防止模型张冠李戴
-                if (StringUtils.hasText(hit.via())) {
+                if ("用户添加的日记引用".equals(hit.via())) {
+                    prompt.append("｜用户主动选中的日记。用户要求讲讲这次经历、回顾或概述时，直接根据日记回答并引用它。只有用户开始补充亲历事实时才恢复采访。");
+                } else if (StringUtils.hasText(hit.via())) {
                     prompt.append("｜（").append(hit.via()).append("，与上面某条命中记录相关）");
                 }
                 prompt.append("\n");
@@ -1583,7 +1772,7 @@ public class ConversationServiceImpl implements ConversationService {
             boolean segmentationAttempted, String segmentationError, String kind) {
         Long conversationId = conversation.getId();
         List<ConversationMessage> history = messages(conversationId);
-        boolean segmentMode = eventStore.hasAnyEventOrSegment(conversationId) || history.size() <= 1;
+        boolean segmentMode = usesEventSegments(conversationId, history);
         if (!segmentMode) {
             EventAttribution.Result legacy = resolveLegacyAttribution(conversation, action, targetEventId, kind,
                     userMessageId, history);
@@ -1672,6 +1861,11 @@ public class ConversationServiceImpl implements ConversationService {
         }
         patchMessageAttribution(userMessageId, primaryEventId, primaryRole);
         return new EventAttribution.Result(primaryEventId, primaryRole);
+    }
+
+    private boolean usesEventSegments(Long id, List<ConversationMessage> history) {
+        return eventStore.hasAnyEventOrSegment(id) || history.size() <= 1
+                || (history.size() == 2 && readPayload(history.getFirst().getPayloadJson()).getSourceDiaryId() != null);
     }
 
     /** 整条消息级的片段构造（无片段标注时的单事件归并）。 */
@@ -1814,7 +2008,12 @@ public class ConversationServiceImpl implements ConversationService {
 
     private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload, Boolean modelEnded) {
         Long eventId = conversation.getCurrentEventId();
-        if (eventId == null || !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded)) {
+        boolean completedAttempt = payload.isReady() && OrganizeReady.BASIS_SOLUTION.equals(payload.getReadyBasis());
+        boolean closedWithNextStep = completedAttempt && !userText.matches("(?s).*[？?].*")
+                && userText.strip().matches("(?s).*(?:^|[。！!\\r\\n])\\s*(?:我)?下次(?:准备|打算|计划).+");
+        if (eventId == null || COMMITTED.equals(conversation.getStatus()) || payload.getDiaryFollowUp() != null
+                || payload.getDiaryRevision() != null || OrganizeReady.declinesOrganize(userText)
+                || (!closedWithNextStep && !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded))) {
             return;
         }
         boolean interviewed = false;
@@ -1828,7 +2027,7 @@ public class ConversationServiceImpl implements ConversationService {
             }
             interviewed |= TurnSanitizer.INTERVIEW.equals(message.getKind());
         }
-        payload.setOrganizeSuggested(interviewed && !DraftSanitizer.storyLines(
+        payload.setOrganizeSuggested((interviewed || completedAttempt) && !DraftSanitizer.storyLines(
                 materialOfEvent(conversation.getId(), eventId)).isEmpty());
     }
 

@@ -39,13 +39,13 @@ public class SpringAiConversationModel implements ConversationModel {
 
     @Override
     public Flux<String> streamReply(String prompt, Object turnTools, Object assetTools) {
-        return ModelCallRetry.stream("对话流式回复", chatClient.prompt()
+        return chatClient.prompt()
                 .system(ConversationPrompts.TURN_STREAM)
                 .user(prompt)
                 // 本轮的业务工具（TurnTools，带命中候选与 payload 状态）+ 本轮的只读查询工具
                 .tools(turnTools, assetTools)
                 .stream()
-                .content());
+                .content();
     }
 
     @Override

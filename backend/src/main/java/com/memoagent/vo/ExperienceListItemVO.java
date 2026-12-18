@@ -15,6 +15,7 @@ public class ExperienceListItemVO {
     private String cause;
     private String solution;
     private String lesson;
+    private Boolean needsValidation;
     private List<String> tags;
     private String domain;
     private Long diaryId;

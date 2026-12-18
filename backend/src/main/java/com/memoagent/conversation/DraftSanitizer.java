@@ -117,6 +117,12 @@ public final class DraftSanitizer {
         draft.setSolutionEvidence(solution[1]);
         draft.setLesson(lesson[0]);
         draft.setLessonEvidence(lesson[1]);
+        if (draft.isIncident() && !problem[0].isBlank() && lesson[0].isBlank()) {
+            String[] suggestion = verified(source.getSuggestedLesson(), source.getSuggestedLessonEvidence(),
+                    lines, MIN_PROBLEM_EVIDENCE);
+            draft.setSuggestedLesson(suggestion[0]);
+            draft.setSuggestedLessonEvidence(suggestion[1]);
+        }
 
         // 结果确定性（2026-12-16）：保留用户表达的不确定程度，不让「好像恢复」被升级为「彻底解决」。
         // 非 UNKNOWN 状态必须带可溯源的结果证据，否则回退 UNKNOWN。

@@ -111,7 +111,7 @@ public class ConversationController {
 
     @PostMapping(value = "/{id}/messages/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@PathVariable Long id, @Valid @RequestBody ConversationMessageRequest request) {
-        return conversationService.stream(id, request.getText().trim());
+        return conversationService.stream(id, request.getText().trim(), request.getDiaryIds());
     }
 
     /** 重新生成最后一条回复。会丢弃该回复，重跑同一轮。 */

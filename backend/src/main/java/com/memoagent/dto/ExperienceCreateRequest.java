@@ -26,6 +26,7 @@ public class ExperienceCreateRequest {
     private String solution;
 
     private String lesson;
+    private Boolean needsValidation;
 
     @Size(max = 64, message = "领域不能超过64字")
     private String domain;

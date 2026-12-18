@@ -3,11 +3,8 @@ package com.memoagent.ai;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.core.publisher.Flux;
-import reactor.util.retry.Retry;
 
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -53,23 +50,6 @@ public final class ModelCallRetry {
             }
         }
         throw last;
-    }
-
-    /**
-     * 流式调用统一入口：只在还没向下游吐出任何 token 时才允许重试——
-     * 首个 token 之前的连接失败最常见，也正是「首次调用失败」的主要场景；
-     * 一旦有内容送达下游就绝不重放（否则用户会看到重复文本），
-     * 中途错误照原样抛给上层收尾。重试对用户不可见，只在日志留痕。
-     */
-    public static Flux<String> stream(String action, Flux<String> source) {
-        AtomicBoolean delivered = new AtomicBoolean(false);
-        return source
-                .retryWhen(Retry.backoff(MAX_ATTEMPTS - 1, BACKOFF)
-                        .filter(error -> !delivered.get() && retryable(error))
-                        .doBeforeRetry(signal -> log.warn("{}：流式调用失败，第 {} 次重试",
-                                action, signal.totalRetries() + 1, signal.failure()))
-                        .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
-                .doOnNext(token -> delivered.set(true));
     }
 
     /** 是否值得重试：网络/超时类异常与 5xx、429 属瞬时故障；其余是请求本身的问题。 */

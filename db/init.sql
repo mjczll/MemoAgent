@@ -47,6 +47,22 @@ CREATE TABLE IF NOT EXISTS tag (
     UNIQUE KEY uk_tag_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS diary_follow_up (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    diary_id BIGINT NOT NULL,
+    conversation_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL,
+    content TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_diary_follow_up_message (message_id),
+    KEY idx_diary_follow_up_owner (user_id, status, id),
+    KEY idx_diary_follow_up_diary (diary_id, status, id),
+    KEY idx_diary_follow_up_conversation (conversation_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS diary_tag (
     id BIGINT NOT NULL AUTO_INCREMENT,
     diary_id BIGINT NOT NULL,
@@ -65,6 +81,7 @@ CREATE TABLE IF NOT EXISTS experience (
     cause TEXT,
     solution TEXT,
     lesson TEXT,
+    needs_validation TINYINT(1) NOT NULL DEFAULT 0,
     domain VARCHAR(64) NOT NULL,
     visibility VARCHAR(16) NOT NULL DEFAULT 'private',
     deleted TINYINT NOT NULL DEFAULT 0,

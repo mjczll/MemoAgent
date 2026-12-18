@@ -2,12 +2,17 @@
   <section class="record-choice" aria-label="确认记录变更">
     <template v-if="!allowed">
       <div class="record-question">
-        <div><b>要先查看{{ operationLabel }}预览吗？</b><p>选定记录后，可以检查内容再确认。</p></div>
+        <div><b>{{ intent.diaryId ? `要生成《${intent.keyword}》的修订草稿吗？` : `要先查看${operationLabel}预览吗？` }}</b><p>保存前可以检查内容。</p></div>
         <div class="record-actions">
           <button type="button" class="btn sm" @click="emit('cancel')">取消</button>
-          <button type="button" class="btn sm primary" @click="allow">选择记录</button>
+          <button type="button" class="btn sm primary" @click="allow">{{ intent.diaryId ? "生成修订草稿" : "选择记录" }}</button>
         </div>
       </div>
+    </template>
+    <template v-else-if="intent.diaryId">
+      <p v-if="busy" class="faint small" role="status">正在生成修订草稿…</p>
+      <p v-else-if="error" class="record-error" role="alert">{{ error }}</p>
+      <button v-if="!busy" type="button" class="link-btn sm" @click="emit('cancel')">关闭</button>
     </template>
     <template v-else>
       <div class="record-question">
@@ -51,14 +56,20 @@
         <div class="record-comparison" :class="{ single: intent.operation === 'delete' }">
           <div><span class="faint small">原文</span><pre>{{ original[key] || "空" }}</pre></div>
           <label v-if="intent.operation !== 'delete'"><span class="faint small">修改后</span>
-            <textarea v-model="after[key]" class="input" rows="4" :aria-label="'修改后的' + fieldLabels[key]" :disabled="busy" />
+            <pre v-if="intent.diaryId">{{ after[key] }}</pre>
+            <textarea v-else v-model="after[key]" class="input" rows="4" :aria-label="'修改后的' + fieldLabels[key]" :disabled="busy" />
           </label>
         </div>
       </div>
+      <label v-if="intent.operation === 'revise' && !intent.diaryId" class="record-instruction">
+        <span class="small">继续修订这份预览</span>
+        <textarea v-model="refinement" class="input" rows="2" placeholder="例如，再简洁一点" :disabled="busy" />
+        <button type="button" class="btn sm" :disabled="busy || !refinement.trim()" @click="refine">更新预览</button>
+      </label>
       <p v-if="error" class="record-error" role="alert">{{ error }}</p>
     </template>
     <template #foot>
-      <button type="button" class="btn" :disabled="busy" @click="open = false">返回</button>
+      <button type="button" class="btn" :disabled="busy" @click="open = false">{{ intent.diaryId ? "返回对话继续修订" : "返回" }}</button>
       <button type="button" class="btn" :class="intent.operation === 'delete' ? 'danger' : 'primary'"
         :disabled="busy || !canApply" @click="apply">
         {{ busy ? "处理中…" : intent.operation === "delete" ? "确认删除" : "保存修改" }}
@@ -68,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import { errorMessage, request } from "@/api/http";
 import { getDiary, updateDiary } from "@/api/diary";
@@ -80,16 +91,16 @@ import type { Diary, Experience, Knowledge } from "@/types";
 import { useLibraryStore } from "@/stores/library";
 
 const props = defineProps<{ intent: RecordChangeIntent }>();
-const emit = defineEmits<{ cancel: []; saved: [message: string] }>();
+const emit = defineEmits<{ cancel: []; saved: [message: string]; preview: [fields: Record<string, string>] }>();
 const library = useLibraryStore();
 const labels = { diary: "日记", experience: "经验", knowledge: "知识" };
 const fieldLabels: Record<string, string> = {
-  content: "正文", summary: "摘要", problem: "问题", cause: "原因", solution: "解决方案", lesson: "收获",
+  title: "标题", content: "正文", summary: "摘要", problem: "问题", cause: "原因", solution: "解决方案", lesson: "收获",
 };
 type RecordSnapshot = { kind: "diary"; item: Diary }
   | { kind: "experience"; item: Experience }
   | { kind: "knowledge"; item: Knowledge };
-const operationLabel = computed(() => ({ add: "补充", trim: "删减", delete: "删除" })[props.intent.operation]);
+const operationLabel = computed(() => ({ add: "补充", trim: "删减", delete: "删除", revise: "修订" })[props.intent.operation]);
 const allowed = ref(false);
 const busy = ref(false);
 const searched = ref(false);
@@ -97,6 +108,7 @@ const open = ref(false);
 const error = ref("");
 const query = ref(props.intent.keyword);
 const instruction = ref(props.intent.instruction);
+const refinement = ref("");
 const hits = ref<SearchHit[]>([]);
 const target = ref<SearchHit | null>(null);
 const snapshot = ref<RecordSnapshot | null>(null);
@@ -107,13 +119,23 @@ const canApply = computed(() => {
   if (!snapshot.value) return false;
   if (props.intent.operation === "delete") return true;
   const required = snapshot.value.kind === "experience" ? "problem" : "content";
+  if ("title" in after.value && !after.value.title.trim()) return false;
   return Boolean(after.value[required]?.trim()) && fields.value.some((key) => after.value[key] !== original.value[key]);
 });
 
 function allow() {
   allowed.value = true;
-  if (query.value.trim()) void find();
+  if (props.intent.diaryId) {
+    const hit: SearchHit = { kind: "diary", id: props.intent.diaryId, title: props.intent.keyword, excerpt: "", score: 1 };
+    hits.value = [hit];
+    select(hit);
+    if (instruction.value.trim()) void prepare();
+  } else if (query.value.trim()) void find();
 }
+
+onMounted(() => {
+  if (props.intent.diaryId && props.intent.workingCopy) allow();
+});
 function select(hit: SearchHit) {
   target.value = hit;
   snapshot.value = null;
@@ -149,6 +171,9 @@ function textFields(record: RecordSnapshot): Record<string, string> {
     const { problem, cause, solution, lesson } = record.item;
     return { problem, cause, solution, lesson };
   }
+  if (record.kind === "diary" && props.intent.operation === "revise") {
+    return { title: record.item.title, content: record.item.content, summary: record.item.summary };
+  }
   return { content: record.item.content, summary: record.item.summary };
 }
 async function prepare() {
@@ -160,8 +185,9 @@ async function prepare() {
     const current = await load(hit);
     const before = textFields(current);
     if (props.intent.operation !== "delete") {
-      const proposed = await previewRecordChange(hit.kind, hit.id, props.intent.operation, instruction.value.trim());
+      const proposed = await previewRecordChange(hit.kind, hit.id, props.intent.operation, instruction.value.trim(), props.intent.workingCopy);
       after.value = Object.fromEntries(Object.entries(before).map(([key, value]) => [key, proposed[key] ?? value]));
+      emit("preview", after.value);
     }
     snapshot.value = current;
     open.value = true;
@@ -191,7 +217,7 @@ async function apply() {
       }
     } else if (current.kind === "diary") {
       const { title, date, tags, id } = current.item;
-      await updateDiary(id, { title, date, tags, content: after.value.content ?? "", summary: after.value.summary });
+      await updateDiary(id, { title: after.value.title ?? title, date, tags, content: after.value.content ?? "", summary: after.value.summary });
       await library.refreshDiaries();
     } else if (current.kind === "knowledge") {
       const { title, category, domain, tags, mastery, id } = current.item;
@@ -207,6 +233,21 @@ async function apply() {
     emit("saved", props.intent.operation === "delete" ? "已删除记录" : "已保存修改");
   } catch (failure) {
     error.value = errorMessage(failure, "保存失败");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function refine() {
+  const hit = target.value;
+  if (!hit || busy.value || !refinement.value.trim()) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    after.value = await previewRecordChange(hit.kind, hit.id, "revise", refinement.value.trim(), after.value);
+    refinement.value = "";
+  } catch (failure) {
+    error.value = errorMessage(failure, "更新预览失败");
   } finally {
     busy.value = false;
   }

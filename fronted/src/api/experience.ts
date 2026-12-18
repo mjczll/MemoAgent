@@ -50,6 +50,7 @@ interface ExperienceDto {
   cause?: string;
   solution?: string;
   lesson?: string;
+  needsValidation?: boolean;
   tags?: string[];
   domain?: string;
   diaryId?: number | string;
@@ -67,6 +68,7 @@ export function toExperience(dto: ExperienceDto): Experience {
     cause: dto.cause ?? "",
     solution: dto.solution ?? "",
     lesson: dto.lesson ?? "",
+    needsValidation: dto.needsValidation,
     tags: dto.tags ?? [],
     domain: dto.domain ?? "项目开发",
     diaryId: dto.diaryId != null ? String(dto.diaryId) : "",

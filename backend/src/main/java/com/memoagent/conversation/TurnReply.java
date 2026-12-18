@@ -20,6 +20,10 @@ public class TurnReply {
     /** 模型结合上下文判断用户是否结束当前事件的采访。 */
     private Boolean interviewEnded;
 
+    private Long followUpDiaryId;
+    private String followUpEvidence;
+    private Long revisionDiaryId;
+
     /** 事件归属标注（非流式 TURN JSON 与流式 bindEvent 对齐） */
     private String eventAction;
 

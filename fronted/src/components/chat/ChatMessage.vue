@@ -11,7 +11,14 @@
       <slot name="above" />
       <div class="bubble" :class="{ 'bubble--slim': typing || slim }">
         <!-- 正在流式生成（发送或重新生成）时，原地显示思考动画 -->
-        <div v-if="typing" class="typing"><i /><i /><i /><span class="faint" role="status">{{ typingLabel || "正在思考…" }}</span></div>
+        <div v-if="typing && retryProgress" class="retry-row">
+          <span class="retry-status" role="status" aria-live="polite">
+            正在重试
+            <span class="retry-count">{{ retryProgress.attempt }}/{{ retryProgress.total }}</span>
+          </span>
+          <button type="button" class="btn sm" @click="emit('stop')">停止</button>
+        </div>
+        <div v-else-if="typing" class="typing"><i /><i /><i /><span class="faint" role="status">正在思考…</span></div>
         <slot v-else name="body">
           <MarkdownView v-if="markdown && message.role !== 'user'" :text="message.text" />
           <template v-else>{{ message.text }}</template>
@@ -85,7 +92,7 @@ const props = withDefaults(
     whoLabel?: string;
     /** 该气泡正在等待/接收流式内容：气泡内显示思考动画 */
     typing?: boolean;
-    typingLabel?: string;
+    retryProgress?: { attempt: number; total: number };
   }>(),
   { markdown: true, showWho: false, typing: false },
 );
@@ -95,6 +102,7 @@ const emit = defineEmits<{
   (e: "fork"): void;
   (e: "edit"): void;
   (e: "regenerate"): void;
+  (e: "stop"): void;
 }>();
 
 const avatar = computed(() => (props.message.role === "user" ? "我" : "✦"));
@@ -116,3 +124,22 @@ const slim = computed(() => {
 /** 空消息（正在流式生成）不显示操作按钮 */
 const showActions = computed(() => Boolean((props.message.text ?? "").trim()));
 </script>
+
+<style scoped>
+.retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.retry-status {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.retry-count {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+</style>

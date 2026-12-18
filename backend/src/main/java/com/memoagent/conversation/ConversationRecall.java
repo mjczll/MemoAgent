@@ -92,7 +92,11 @@ public class ConversationRecall {
      * 弱相关的关联日记只会变成勾选噪音。
      */
     public List<RecallHit> find(String text) {
-        return expandRelatedDiaries(find(text, RECALL_MIN_SCORE));
+        return findForTurn(text, status -> {});
+    }
+
+    public List<RecallHit> findForTurn(String text, java.util.function.Consumer<String> status) {
+        return expandRelatedDiaries(find(text, RECALL_MIN_SCORE, status));
     }
 
     /**
@@ -100,13 +104,17 @@ public class ConversationRecall {
      *                 给用户看的面板传 {@link #RELATED_MIN_SCORE} 收紧噪音。
      */
     public List<RecallHit> find(String text, double minScore) {
+        return find(text, minScore, status -> {});
+    }
+
+    private List<RecallHit> find(String text, double minScore, java.util.function.Consumer<String> status) {
         if (!StringUtils.hasText(text)) {
             return List.of();
         }
         try {
             SearchResultVO result = semanticSearchService.search(text, null, RECALL_TOP_K, minScore, RECALL_EXCERPT_MAX);
             if (!result.isAvailable()) {
-                return findByKeywords(text);
+                return keywordFallback(text, status);
             }
             List<RecallHit> hits = new ArrayList<>();
             for (SearchHitVO hit : result.getHits()) {
@@ -119,7 +127,19 @@ public class ConversationRecall {
             return hits;
         } catch (RuntimeException exception) {
             log.warn("语义召回失败，改用关键词兜底", exception);
-            return findByKeywords(text);
+        }
+        return keywordFallback(text, status);
+    }
+
+    private List<RecallHit> keywordFallback(String text, java.util.function.Consumer<String> status) {
+        try {
+            List<RecallHit> hits = findByKeywords(text);
+            status.accept("keyword_fallback");
+            return hits;
+        } catch (RuntimeException exception) {
+            log.warn("关键词召回失败", exception);
+            status.accept("unavailable");
+            return List.of();
         }
     }
 

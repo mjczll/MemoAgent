@@ -54,6 +54,15 @@
         </section>
 
         <!-- 经验提炼：完整宽度的 2×2 结构化编辑区（复盘草稿是 AI 回顾报告，不产经验卡，不显示） -->
+        <section v-if="draft.suggestedLesson && !draft.lesson?.trim() && autoExtract" class="editor-panel">
+          <div class="editor-toolbar"><b>待验证的经验候选</b></div>
+          <p>{{ draft.suggestedLesson }}</p>
+          <button class="btn sm" @click="adoptSuggestedLesson">保留为经验</button>
+        </section>
+        <label v-if="canKeepExperience" class="row small">
+          <input type="checkbox" v-model="keepExperience" /> 保留经验卡
+          <span v-if="draft.needsValidation || !draft.solution?.trim()" class="faint">待验证</span>
+        </label>
         <section v-if="showExperience" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
@@ -479,8 +488,21 @@ const selectedRelated = ref<Record<string, boolean>>({});
 const draft = computed(() => store.current?.draft ?? null);
 /** 自动结构化提炼开关（设置页偏好）：关闭时整理只落日记、不产经验卡 */
 const autoExtract = computed(() => ui.profile.autoExtract);
-const showExperience = computed(() => Boolean(draft.value?.incident && !draft.value.review
-  && !draft.value.diaryOnly && autoExtract.value && draft.value.experienceEligible));
+const canKeepExperience = computed(() => Boolean(draft.value?.incident && !draft.value.review
+  && autoExtract.value && draft.value.problem?.trim() && draft.value.lesson?.trim()));
+const keepExperience = computed({
+  get: () => !draft.value?.diaryOnly,
+  set: (keep: boolean) => { if (draft.value) draft.value.diaryOnly = !keep; },
+});
+const showExperience = computed(() => canKeepExperience.value && keepExperience.value);
+
+function adoptSuggestedLesson() {
+  const target = draft.value;
+  if (!target?.suggestedLesson) return;
+  target.lesson = target.suggestedLesson;
+  target.diaryOnly = false;
+  target.needsValidation = true;
+}
 const saved = computed(() => store.current?.status === "committed");
 /** 相关记录由独立接口异步加载（语义召回要过 embedding 模型，不能挡详情首屏） */
 const relatedList = ref<RecallHit[]>([]);
@@ -706,6 +728,8 @@ function takeSnapshot() {
     d?.cause,
     d?.solution,
     d?.lesson,
+    d?.diaryOnly,
+    d?.needsValidation,
     tags.value.join(", "),
     domainText.value,
     { ...selectedRelated.value },
@@ -896,10 +920,12 @@ function buildDraftPayload() {
     content: target.content,
     domain: domainValue.value,
     tags: tags.value,
-    problem: showExperience.value ? target.problem : "",
-    cause: showExperience.value ? target.cause : "",
-    solution: showExperience.value ? target.solution : "",
-    lesson: showExperience.value ? target.lesson : "",
+    diaryOnly: !showExperience.value,
+    acceptSuggestedLesson: Boolean(target.needsValidation && showExperience.value),
+    problem: target.problem,
+    cause: target.cause,
+    solution: target.solution,
+    lesson: target.lesson,
     knowledgeIds,
     experienceIds: [],
     relatedDiaryIds,

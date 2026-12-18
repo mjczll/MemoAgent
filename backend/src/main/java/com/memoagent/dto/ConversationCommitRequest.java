@@ -27,6 +27,9 @@ public class ConversationCommitRequest {
 
     private String lesson;
 
+    private Boolean diaryOnly;
+    private Boolean acceptSuggestedLesson;
+
     private List<Long> knowledgeIds;
 
     private List<Long> experienceIds;

@@ -30,6 +30,7 @@ public class Experience {
     private String solution;
 
     private String lesson;
+    private Boolean needsValidation;
 
     private String domain;
 

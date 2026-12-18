@@ -84,6 +84,13 @@
             <div class="skeleton skel-line" style="width: 60%"></div>
           </div>
           <MarkdownView v-else :text="diary.content" />
+          <section v-if="savedFollowUps.length" class="stack">
+            <h2 class="h2">后续记录</h2>
+            <div v-for="item in savedFollowUps" :key="item.id">
+              <span class="tag">AI 补充</span>
+              <p style="white-space: pre-wrap">{{ item.content }}</p>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -275,6 +282,7 @@ import {
 } from "@/api/diary";
 import { createExperience } from "@/api/experience";
 import { errorMessage } from "@/api/http";
+import { listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
 import EmptyState from "@/components/base/EmptyState.vue";
 import MarkdownView from "@/components/base/MarkdownView.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
@@ -290,6 +298,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibraryStore();
 const ui = useUiStore();
+const savedFollowUps = ref<DiaryFollowUp[]>([]);
 const goBack = useGoBack("/diaries");
 
 interface OrganizedExperience extends ExperienceCandidate {
@@ -400,7 +409,13 @@ const wikiLinks = computed(() => (diary.value ? extractWikiLinks(diary.value.con
 
 watch(
   diaryId,
-  async (id) => {
+  async (id, _, onCleanup) => {
+    let activeFollowUps = true;
+    onCleanup(() => { activeFollowUps = false; });
+    savedFollowUps.value = [];
+    if (id) void listDiaryFollowUps({ diaryId: id }).then((items) => {
+      if (activeFollowUps) savedFollowUps.value = items;
+    }).catch(() => { /* 后续接口失败时仍显示原日记。 */ });
     candidates.value = [];
     extracted.value = false;
     extractError.value = "";

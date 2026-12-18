@@ -29,6 +29,9 @@ export interface ConversationPayload {
   ready?: boolean;
   readyBasis?: string;
   organizeSuggested?: boolean;
+  retrievalStatus?: "keyword_fallback" | "unavailable";
+  diaryFollowUp?: { diaryId: number; title: string; evidence: string };
+  diaryRevision?: { diaryId: number; title: string; evidence: string };
   supplement?: ConversationSupplement | null;
   refs?: ConversationRef[];
   links?: ConversationLink[];
@@ -63,6 +66,8 @@ export interface ConversationDraft {
   cause: string;
   solution: string;
   lesson: string;
+  suggestedLesson?: string;
+  needsValidation?: boolean;
 }
 
 export interface RecallHit {
@@ -116,10 +121,10 @@ export function listConversations(): Promise<ConversationListItem[]> {
   return request<ConversationListItem[]>("/api/conversations");
 }
 
-export function createConversation(opening?: string): Promise<ConversationDetail> {
+export function createConversation(opening?: string, sourceDiaryId?: string): Promise<ConversationDetail> {
   return request<ConversationDetail>("/api/conversations", {
     method: "POST",
-    body: JSON.stringify({ opening: opening ?? "" }),
+    body: JSON.stringify({ opening: opening ?? "", sourceDiaryId }),
   });
 }
 
@@ -186,10 +191,11 @@ export async function streamConversationMessage(
   text: string,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
-  onStart?: (turnId: string) => void,
+  onStart?: (turnId: string, retrievalStatus?: "keyword_fallback" | "unavailable") => void,
   onRetry?: (attempt: number, maxAttempts: number) => void,
+  diaryIds?: number[],
 ): Promise<ConversationDetail> {
-  return streamPost(`/api/conversations/${id}/messages/stream`, { text }, onToken, signal, onStart, onRetry);
+  return streamPost(`/api/conversations/${id}/messages/stream`, { text, diaryIds }, onToken, signal, onStart, onRetry);
 }
 
 /**
@@ -246,7 +252,7 @@ export function regenerateConversation(
   messageId: number | null,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
-  onStart?: (turnId: string) => void,
+  onStart?: (turnId: string, retrievalStatus?: "keyword_fallback" | "unavailable") => void,
   onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   const query = messageId == null ? "" : `?messageId=${messageId}`;
@@ -260,7 +266,7 @@ export function editConversationMessage(
   text: string,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
-  onStart?: (turnId: string) => void,
+  onStart?: (turnId: string, retrievalStatus?: "keyword_fallback" | "unavailable") => void,
   onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   return streamPost(
@@ -335,7 +341,7 @@ async function streamPost(
   body: unknown,
   onToken: (chunk: string) => void,
   signal?: AbortSignal,
-  onStart?: (turnId: string) => void,
+  onStart?: (turnId: string, retrievalStatus?: "keyword_fallback" | "unavailable") => void,
   onRetry?: (attempt: number, maxAttempts: number) => void,
 ): Promise<ConversationDetail> {
   let response: Response;
@@ -379,8 +385,8 @@ async function streamPost(
       if (!parsed.data) continue;
       if (parsed.event === "start") {
         // 首个事件：本轮生成的续播钥匙，断线后凭它和已收 chunk 数续播
-        const payload = JSON.parse(parsed.data) as { turnId?: string };
-        if (payload.turnId && onStart) onStart(payload.turnId);
+        const payload = JSON.parse(parsed.data) as { turnId?: string; retrievalStatus?: "keyword_fallback" | "unavailable" };
+        if (payload.turnId && onStart) onStart(payload.turnId, payload.retrievalStatus);
       } else if (parsed.event === "retry") {
         const payload = JSON.parse(parsed.data) as { attempt: number; maxAttempts: number };
         onRetry?.(payload.attempt, payload.maxAttempts);
@@ -444,6 +450,8 @@ export function commitConversation(
     cause?: string;
     solution?: string;
     lesson?: string;
+    diaryOnly?: boolean;
+    acceptSuggestedLesson?: boolean;
     knowledgeIds?: number[];
     experienceIds?: number[];
     relatedDiaryIds?: number[];
@@ -471,6 +479,8 @@ export function updateConversationDraft(
     cause?: string;
     solution?: string;
     lesson?: string;
+    diaryOnly?: boolean;
+    acceptSuggestedLesson?: boolean;
     knowledgeIds?: number[];
     experienceIds?: number[];
     relatedDiaryIds?: number[];

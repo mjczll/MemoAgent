@@ -18,6 +18,13 @@ public class MessagePayload {
 
     /** 自然收尾时已主动提示整理，按事件最多提示一次。 */
     private boolean organizeSuggested;
+    private String retrievalStatus;
+
+    private DiaryFollowUp diaryFollowUp;
+    private DiaryFollowUp diaryRevision;
+    private Long sourceDiaryId;
+
+    public record DiaryFollowUp(Long diaryId, String title, String evidence) {}
 
     /** 整理准入审计信息（2026-12-16）：ready 由后端校验后计算；失败原因用于调试与 Benchmark 断言 */
     private String readyBasis;

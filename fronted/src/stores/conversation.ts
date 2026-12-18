@@ -40,7 +40,7 @@ interface ConversationState {
   controllers: Record<number, AbortController>;
   /** 每个会话当前一轮的 turnId（首个 start 事件下发），停止与断线续播的钥匙 */
   turnIds: Record<number, string>;
-  retryLabels: Record<number, string>;
+  retryProgress: Record<number, { attempt: number; total: number }>;
   /** 消息是否还有更早的一页没加载（游标分页） */
   hasMore: boolean;
   /** 是否正在向上翻页取更早的消息 */
@@ -56,7 +56,7 @@ export const useConversationStore = defineStore("conversation", {
     sending: false,
     controllers: {},
     turnIds: {},
-    retryLabels: {},
+    retryProgress: {},
     hasMore: false,
     loadingOlder: false,
     openSeq: 0,
@@ -185,25 +185,21 @@ export const useConversationStore = defineStore("conversation", {
      * 投递首条消息。不再用全局锁：不同会话可以同时投递，
      * 同一个会话的重复投递由 streamInto 里的 controllers[id] 兜住。
      */
-    async deliver(id: number, text: string) {
-      await this.streamInto(id, text, false);
+    async deliver(id: number, text: string, diaryIds?: number[]) {
+      await this.streamInto(id, text, false, diaryIds);
     },
 
-    async send(text: string) {
+    async send(text: string, diaryIds?: number[], diaryTitles?: string[]) {
       const content = text.trim();
       if (!content || this.sending) return;
       // 双对话 bug 根治：发送永不静默新建对话。
       // 首页首条消息由视图层 submitHome / onMounted 的 opening 流程走 openFromHome
       // （创建后立即导航，URL 与消息载体始终一致）；这里只在已打开的对话内就地发送。
-      // 已提交（committed）的对话后端 requireOpen 也会拒绝，视图层提前拦截提示。
       if (!this.current) return;
-      if (this.current.status === "committed") {
-        throw new Error("这次对话已经保存，继续记录请开新对话");
-      }
-      await this.streamInto(this.current.id, content, true);
+      await this.streamInto(this.current.id, content, true, diaryIds, diaryTitles);
     },
 
-    async streamInto(id: number, text: string, showUser: boolean) {
+    async streamInto(id: number, text: string, showUser: boolean, diaryIds?: number[], diaryTitles?: string[]) {
       // 每个会话独立控制器：A 正在输出时去首页开 B，两边的停止按钮互不干扰
       if (this.controllers[id]) return;
       const controller = new AbortController();
@@ -217,6 +213,9 @@ export const useConversationStore = defineStore("conversation", {
             role: "user",
             kind: "interview",
             text,
+            payload: diaryIds?.length ? {
+              refs: diaryIds.map((diaryId, index) => ({ type: "diary", id: diaryId, title: diaryTitles?.[index] ?? "日记" })),
+            } : undefined,
             createdAt: now,
           });
         }
@@ -241,13 +240,15 @@ export const useConversationStore = defineStore("conversation", {
             received += 1;
           },
           controller.signal,
-          (tid) => {
+          (tid, retrievalStatus) => {
+            if (live && retrievalStatus) live.payload = { ...live.payload, retrievalStatus };
             turnId = tid;
             this.turnIds[id] = tid;
           },
           (attempt, maxAttempts) => {
-            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+            this.retryProgress[id] = { attempt, total: maxAttempts };
           },
+          diaryIds,
         );
         this.applyDetail(detail);
         await this.refresh();
@@ -278,7 +279,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
-        delete this.retryLabels[id];
+        delete this.retryProgress[id];
         this.syncSending();
       }
     },
@@ -358,6 +359,8 @@ export const useConversationStore = defineStore("conversation", {
       cause?: string;
       solution?: string;
       lesson?: string;
+      diaryOnly?: boolean;
+      acceptSuggestedLesson?: boolean;
       knowledgeIds?: number[];
       experienceIds?: number[];
       relatedDiaryIds?: number[];
@@ -381,6 +384,8 @@ export const useConversationStore = defineStore("conversation", {
       cause?: string;
       solution?: string;
       lesson?: string;
+      diaryOnly?: boolean;
+      acceptSuggestedLesson?: boolean;
       knowledgeIds?: number[];
       experienceIds?: number[];
       relatedDiaryIds?: number[];
@@ -451,12 +456,13 @@ export const useConversationStore = defineStore("conversation", {
             received += 1;
           },
           controller.signal,
-          (tid) => {
+          (tid, retrievalStatus) => {
+            if (live && retrievalStatus) live.payload = { ...live.payload, retrievalStatus };
             turnId = tid;
             this.turnIds[id] = tid;
           },
           (attempt, maxAttempts) => {
-            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+            this.retryProgress[id] = { attempt, total: maxAttempts };
           },
         );
         this.applyDetail(detail);
@@ -482,7 +488,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
-        delete this.retryLabels[id];
+        delete this.retryProgress[id];
         this.syncSending();
       }
     },
@@ -522,12 +528,13 @@ export const useConversationStore = defineStore("conversation", {
             received += 1;
           },
           controller.signal,
-          (tid) => {
+          (tid, retrievalStatus) => {
+            if (live && retrievalStatus) live.payload = { ...live.payload, retrievalStatus };
             turnId = tid;
             this.turnIds[id] = tid;
           },
           (attempt, maxAttempts) => {
-            this.retryLabels[id] = `模型响应超时，正在重试 ${attempt}/${maxAttempts}…`;
+            this.retryProgress[id] = { attempt, total: maxAttempts };
           },
         );
         this.applyDetail(detail);
@@ -553,7 +560,7 @@ export const useConversationStore = defineStore("conversation", {
       } finally {
         delete this.controllers[id];
         delete this.turnIds[id];
-        delete this.retryLabels[id];
+        delete this.retryProgress[id];
         this.syncSending();
       }
     },

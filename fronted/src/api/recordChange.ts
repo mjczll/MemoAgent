@@ -1,13 +1,15 @@
 import { request } from "./http";
 import type { HitKind } from "./search";
 
-export type RecordOperation = "add" | "trim" | "delete";
+export type RecordOperation = "add" | "trim" | "delete" | "revise";
 
 export interface RecordChangeIntent {
   operation: RecordOperation;
   instruction: string;
   keyword: string;
   kind?: HitKind;
+  diaryId?: number;
+  workingCopy?: Record<string, string>;
 }
 
 export function detectRecordChange(text: string): RecordChangeIntent | null {
@@ -28,10 +30,11 @@ export function detectRecordChange(text: string): RecordChangeIntent | null {
   return { operation, instruction: text, keyword: quoted?.[1] ?? quoted?.[2] ?? "", kind };
 }
 
-export async function previewRecordChange(kind: HitKind, id: number, operation: "add" | "trim", instruction: string) {
+export async function previewRecordChange(kind: HitKind, id: number, operation: "add" | "trim" | "revise", instruction: string,
+  workingCopy?: Record<string, string>) {
   const result = await request<{ fields: Record<string, string> }>("/api/record-changes/preview", {
     method: "POST",
-    body: JSON.stringify({ kind, id, operation, instruction }),
+    body: JSON.stringify({ kind, id, operation, instruction, workingCopy }),
   });
   return result.fields;
 }

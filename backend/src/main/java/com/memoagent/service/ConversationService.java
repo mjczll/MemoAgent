@@ -47,6 +47,7 @@ public interface ConversationService {
     ConversationDetailVO send(Long id, ConversationMessageRequest request);
 
     SseEmitter stream(Long id, String text);
+    SseEmitter stream(Long id, String text, java.util.List<Long> diaryIds);
 
     /**
      * 重新生成某条助手回复。messageId 为空时重生成最后一轮；给了 messageId 则以它为截断点：
