@@ -67,7 +67,7 @@ public final class GenerationSanitizer {
         String cause = field(source.getCause());
         String solution = field(source.getSolution());
         String lesson = field(source.getLesson());
-        if (problem.isBlank() || (cause.isBlank() && solution.isBlank() && lesson.isBlank())) {
+        if (problem.isBlank() || lesson.isBlank()) {
             return null;
         }
         ExperienceCandidate experience = new ExperienceCandidate();
@@ -80,7 +80,8 @@ public final class GenerationSanitizer {
         String domain = field(source.getDomain());
         experience.setDomain(domain.isBlank() ? DEFAULT_DOMAIN : cut(domain, 64));
         experience.setTags(cleanTags(source.getTags(), reference));
-        experience.setKnowledge(cleanKnowledge(source.getKnowledge(), reference));
+        experience.setKnowledge(cause.isBlank() || solution.isBlank()
+                ? null : cleanKnowledge(source.getKnowledge(), reference));
         return experience;
     }
 

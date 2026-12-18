@@ -45,57 +45,13 @@
           </div>
         </section>
 
-        <!-- AI 整理结果区：入口按钮在右栏，这里只展示整理出的候选经验 -->
-        <section v-if="organizing || candidates.length || organized || organizeError" class="editor-panel">
-          <div class="editor-toolbar">
-            <b>AI 整理</b>
-            <span v-if="organizing" class="small faint">整理中…</span>
-            <span v-else-if="candidates.length" class="small faint">已生成 {{ candidates.length }} 条经验</span>
-          </div>
-          <div class="ai-body">
-            <template v-if="candidates.length">
-              <!-- 候选经验：与草稿页经验提炼同构的 01-04 结构化卡片，勾选后才保存 -->
-              <div v-for="(item, index) in candidates" :key="index" class="exp-card" :class="{ 'is-kept': item.keep }">
-                <label class="exp-card-head">
-                  <input v-model="item.keep" type="checkbox" />
-                  <span class="exp-card-index">{{ String(index + 1).padStart(2, "0") }}</span>
-                  <span class="exp-card-title">{{ item.title }}</span>
-                </label>
-                <div class="exp-grid">
-                  <div class="exp-field">
-                    <label><i>01</i>问题</label>
-                    <p>{{ item.problem || "—" }}</p>
-                  </div>
-                  <div class="exp-field">
-                    <label><i>02</i>原因</label>
-                    <p>{{ item.cause || "—" }}</p>
-                  </div>
-                  <div class="exp-field">
-                    <label><i>03</i>解决方案</label>
-                    <p>{{ item.solution || "—" }}</p>
-                  </div>
-                  <div class="exp-field">
-                    <label><i>04</i>经验</label>
-                    <p>{{ item.lesson || "—" }}</p>
-                  </div>
-                </div>
-                <label v-if="item.knowledge" class="exp-card-extra">
-                  <input v-model="item.keepKnowledge" type="checkbox" :disabled="!item.keep" />
-                  同时写入知识：{{ item.knowledge.title }}
-                </label>
-              </div>
-            </template>
-            <p v-else-if="organized" class="small faint" style="margin: 0">这篇没有可沉淀的经验。</p>
-          </div>
-        </section>
-
         <!-- 经验提炼：草稿页同款可编辑经验卡；新建模式手动添加空白卡，编辑模式装载已沉淀经验，保存时同步落库 -->
-        <section v-if="!isEdit || editExperiences.length" class="editor-panel">
+        <section class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
             <span class="small faint">{{ editExperiences.length }} 张经验卡</span>
             <span class="spacer" />
-            <button v-if="!isEdit" type="button" class="link-btn sm" @click="addManualExperience">添加</button>
+            <button type="button" class="link-btn sm" @click="addManualExperience">添加经验</button>
           </div>
           <div class="edit-body">
             <div v-for="(item, index) in editExperiences" :key="item.id || `manual-${index}`" class="exp-card">
@@ -120,7 +76,7 @@
                   <textarea v-model="item.lesson" class="autosize" placeholder="下次怎么做得更好？" @input="autoGrow($event)" />
                 </div>
               </div>
-              <div v-if="!isEdit" class="card-foot">
+              <div v-if="!item.id" class="card-foot">
                 <button type="button" class="kg-remove" aria-label="删除这张经验卡" @click="removeManualExperience(index)">删除</button>
               </div>
             </div>
@@ -136,7 +92,7 @@
             <b>知识关联</b>
             <span class="small faint">{{ editKnowledges.length }} 条知识</span>
             <span class="spacer" />
-            <button v-if="!isEdit" type="button" class="link-btn sm" @click="addManualKnowledge">新建知识</button>
+            <button type="button" class="link-btn sm" @click="addManualKnowledge">新建知识</button>
             <button type="button" class="link-btn sm" @click="openKnowledgePicker">添加</button>
           </div>
           <div class="edit-body">
@@ -164,14 +120,12 @@
                   />
                 </div>
               </div>
-              <div v-if="!isEdit" class="card-foot">
+              <div v-if="!item.id" class="card-foot">
                 <button type="button" class="kg-remove" aria-label="删除这条知识" @click="removeManualKnowledge(index)">删除</button>
               </div>
             </div>
             <p v-if="!editKnowledges.length" class="small faint kg-empty">
-              {{ isEdit
-                ? "还没有关联的知识；点右上角「添加」把知识库里已有的知识挂到这篇日记的经验上。"
-                : "还没有关联的知识；可「新建知识」手写一条，或「添加」关联知识库里已有的知识，保存时挂到这篇日记的经验上。" }}
+              可以新建一条可复用的知识，也可以添加知识库里已有的知识。
             </p>
           </div>
         </section>
@@ -235,7 +189,7 @@
           </div>
         </section>
 
-        <!-- AI 整理入口：按钮在右栏，点击后按正文整理并生成经验候选（结果在左列展示） -->
+        <!-- AI 整理结果填入编辑表单。 -->
         <section class="panel side-panel">
           <div class="panel-head"><b>AI 整理</b></div>
           <div class="panel-body stack">
@@ -251,27 +205,27 @@
         <section class="panel side-panel">
           <div class="panel-head">
             <b>相关记录</b>
-            <span v-if="relatedSelectedCount" class="small faint">{{ relatedSelectedCount }} 已选</span>
+            <span v-if="related.length" class="small faint">{{ related.length }} 条</span>
             <span class="spacer" />
             <button type="button" class="link-btn sm" @click="pickOpen = true">添加</button>
-            <button type="button" class="link-btn sm" @click="setAllRelated(true)">全选</button>
-            <button type="button" class="link-btn sm" @click="setAllRelated(false)">清空</button>
+            <button v-if="related.length" type="button" class="link-btn sm" @click="clearRelated">清空</button>
           </div>
           <div class="related-list">
-            <label
+            <div
               v-for="item in related"
               :key="relationKey(item)"
               class="related-row"
               @mouseenter="showPreview(item)"
               @mouseleave="hidePreview(item)"
+              @focusout="onRelatedFocusOut($event, item)"
             >
-              <input v-model="selectedRelated[relationKey(item)]" type="checkbox" />
+              <button type="button" class="related-remove" :aria-label="'移除关联 ' + item.title"
+                @click.stop="removeRelated(item)">×</button>
               <span
                 class="related-text"
                 tabindex="0"
                 @click.prevent="togglePreview(item)"
                 @focus="showPreview(item)"
-                @blur="hidePreview(item)"
               >
                 <span class="related-title">{{ item.title }}</span>
                 <span class="related-sub">
@@ -279,12 +233,7 @@
                 </span>
               </span>
               <span v-if="item.score != null" class="related-score">{{ item.score.toFixed(2) }}</span>
-              <button
-                type="button"
-                class="related-open"
-                aria-label="查看日记详情"
-                @click.prevent="openRelated(item)"
-              >↗</button>
+
               <!-- 快速预览：悬停/聚焦显形，向左展开，不遮当前行 -->
               <div
                 v-if="previewHit === item"
@@ -299,12 +248,12 @@
                 </div>
                 <b class="hit-pop-title">{{ item.title }}</b>
                 <p class="hit-pop-summary">{{ item.summary || "暂无内容摘要" }}</p>
-                <button type="button" class="link-btn sm" @click.prevent="openRelated(item)">查看记录 →</button>
+                <button type="button" class="link-btn sm" @click.stop="openRelated(item)">查看记录 →</button>
               </div>
-            </label>
+            </div>
             <p v-if="relatedLoading" class="small faint related-empty">正在查找相关日记…</p>
             <p v-else-if="!related.length" class="small faint related-empty">
-              写入一些内容后，会自动找出可能相关的旧日记；勾选的记录在保存时挂到这篇日记上。
+              列表中的日记会在保存时建立关联。
             </p>
           </div>
         </section>
@@ -369,25 +318,33 @@
       </div>
     </ModalDialog>
 
-    <!-- 手动添加相关日记：召回有相似度门槛，弱相关日记由用户自行挂入，点击即添加并默认勾选（与草稿页同款） -->
     <ModalDialog v-model="pickOpen" title="添加相关日记" width="520px">
-      <input v-model="pickKeyword" class="input" placeholder="按标题或摘要搜索" style="width: 100%" />
-      <div class="pick-list">
-        <button
-          v-for="diary in pickableDiaries"
-          :key="diary.id"
-          type="button"
-          class="pick-row"
-          @click="addManualRelatedDiary(diary)"
-        >
-          <span class="pick-title">{{ diary.title }}</span>
-          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` ${diary.summary}` : "" }}</span>
-        </button>
-        <p v-if="!pickableDiaries.length" class="small faint" style="margin: 4px 0 0">
-          {{ pickKeyword ? "没有匹配的日记。" : "没有可添加的日记。" }}
-        </p>
+      <div class="stack">
+        <label class="diary-picker-search">
+          <SvgIcon name="search" />
+          <input v-model="pickKeyword" type="search" placeholder="搜索日记标题或摘要" aria-label="搜索日记标题或摘要" />
+        </label>
+        <div v-if="pickableDiaries.length" class="pick-list diary-picker-list">
+          <button v-for="diary in pickableDiaries" :key="diary.id" type="button"
+            class="pick-row diary-picker-row" @click="addManualRelatedDiary(diary)">
+            <SvgIcon name="diary" />
+            <span class="pick-text">
+              <b>{{ diary.title }}</b>
+              <small class="faint">{{ diary.date }}{{ diary.summary ? ` · ${diary.summary}` : "" }}</small>
+            </span>
+            <span class="faint" aria-hidden="true">＋</span>
+          </button>
+        </div>
+        <div v-else class="diary-picker-empty faint" role="status">
+          <SvgIcon :name="pickKeyword.trim() ? 'search' : 'diary'" :size="19" />
+          <span>{{ pickKeyword.trim() ? "没有匹配的日记" : "没有可添加的日记" }}</span>
+        </div>
       </div>
-      <p class="small faint" style="margin: 10px 0 0">点击即添加并默认勾选，保存时建立关联；已出现在相关记录里的日记不会重复出现。</p>
+      <template #foot>
+        <span class="small faint">保存日记时建立关联</span>
+        <span class="spacer" />
+        <button type="button" class="btn sm" @click="pickOpen = false">完成</button>
+      </template>
     </ModalDialog>
 
     <!-- 离开确认：新建改过内容问是否存草稿；编辑已有日记改过内容提示放弃修改（均为页内弹窗，不用浏览器 confirm） -->
@@ -418,15 +375,20 @@
   </div>
 </template>
 
+<script lang="ts">
+const editingOnReturn = new Map<string, string>();
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { generateDiary, type ExperienceCandidate } from "@/api/diary";
+import { generateDiary } from "@/api/diary";
 import { getManualDraft, listManualDrafts, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
 import { createExperience } from "@/api/experience";
 import { semanticSearch, type HitKind } from "@/api/search";
 import ModalDialog from "@/components/base/ModalDialog.vue";
+import SvgIcon from "@/components/base/SvgIcon.vue";
 import { todayISO } from "@/lib/format";
 import { useGoBack } from "@/lib/nav";
 import { useLibraryStore } from "@/stores/library";
@@ -438,10 +400,6 @@ const library = useLibraryStore();
 const ui = useUiStore();
 const goBack = useGoBack("/diaries");
 
-interface OrganizedExperience extends ExperienceCandidate {
-  keep: boolean;
-  keepKnowledge: boolean;
-}
 
 const rootEl = ref<HTMLElement | null>(null);
 const saving = ref(false);
@@ -449,9 +407,7 @@ const saveFailed = ref(false);
 const savedFlash = ref(false);
 let savedTimer: number | undefined;
 const organizing = ref(false);
-const organized = ref(false);
 const organizeError = ref("");
-const candidates = ref<OrganizedExperience[]>([]);
 const isEdit = computed(() => route.name === "diary-edit");
 const canSave = computed(
   () => !saving.value && !organizing.value && Boolean(form.title.trim() && form.content.trim()),
@@ -480,10 +436,10 @@ function takeSnapshot() {
     form.summary,
     form.content,
     tags.value.join(", "),
-    candidates.value.map((item) => [item.keep, item.keepKnowledge]),
     // 编辑模式的经验/知识卡片改动也算未保存修改
     editExperiences.value.map((item) => [item.title, item.problem, item.cause, item.solution, item.lesson]),
     editKnowledges.value.map((item) => [item.title, item.summary, item.content]),
+    related.value.map(relationKey).sort(),
   ]);
 }
 
@@ -577,27 +533,38 @@ interface RelatedItem {
 
 const relatedList = ref<RelatedItem[]>([]);
 const relatedLoading = ref(false);
-const selectedRelated = ref<Record<string, boolean>>({});
+const removedRelated = new Set<string>();
+let recallVersion = 0;
 const previewHit = ref<RelatedItem | null>(null);
 let recallTimer: number | undefined;
 
 /** 相关记录只保留日记：经验归属来源日记、知识经经验卡间接关联，两者在左侧卡片里编辑 */
-const related = computed(() => relatedList.value.filter((item) => item.type === "diary"));
+const related = computed(() => relatedList.value.filter((item) => item.type === "diary"
+  && (!isEdit.value || String(item.id) !== String(route.params.id))));
 
 function relationKey(item: { type: string; id: string }) {
   return `${item.type}-${item.id}`;
 }
 
-const relatedSelectedCount = computed(
-  () => related.value.filter((item) => selectedRelated.value[relationKey(item)]).length,
-);
+let previewCloseTimer: number | undefined;
 
 function showPreview(item: RelatedItem) {
+  window.clearTimeout(previewCloseTimer);
   previewHit.value = item;
 }
 
 function hidePreview(item: RelatedItem) {
-  if (previewHit.value === item) previewHit.value = null;
+  if (previewHit.value !== item) return;
+  window.clearTimeout(previewCloseTimer);
+  previewCloseTimer = window.setTimeout(() => {
+    if (previewHit.value === item) previewHit.value = null;
+  }, 180);
+}
+
+function onRelatedFocusOut(event: FocusEvent, item: RelatedItem) {
+  if (event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node
+      && event.currentTarget.contains(event.relatedTarget)) return;
+  hidePreview(item);
 }
 
 /** 触屏无 hover：点标题切换预览 */
@@ -605,31 +572,31 @@ function togglePreview(item: RelatedItem) {
   previewHit.value = previewHit.value === item ? null : item;
 }
 
+function relatedNavigationState() {
+  return {
+    form: { ...form }, tags: tags.value, experiences: editExperiences.value, knowledge: editKnowledges.value,
+    related: relatedList.value, removed: [...removedRelated], baseline: baseline.value, restoredDraftId: restoredDraftId.value,
+  };
+}
+
 function openRelated(item: RelatedItem) {
-  if (item.type === "diary") router.push(`/diaries/${item.id}`);
+  if (item.type !== "diary") return;
+  editingOnReturn.set(route.fullPath, JSON.stringify(relatedNavigationState()));
+  void router.push(`/diaries/${item.id}`);
+}
+function removeRelated(item: RelatedItem) {
+  const key = relationKey(item);
+  removedRelated.add(key);
+  hidePreview(item);
+  relatedList.value = relatedList.value.filter(entry => relationKey(entry) !== key);
 }
 
-function setAllRelated(value: boolean) {
-  const next = { ...selectedRelated.value };
-  for (const item of related.value) {
-    next[relationKey(item)] = value;
-  }
-  selectedRelated.value = next;
+function clearRelated() {
+  recallVersion++;
+  relatedLoading.value = false;
+  window.clearTimeout(recallTimer);
+  related.value.forEach(removeRelated);
 }
-
-// 新出现的行默认勾选（宁可多挂可撤销）；用户手动取消过的 key 保持 false 不被翻回
-watch(
-  related,
-  (items) => {
-    const next = { ...selectedRelated.value };
-    for (const item of items) {
-      const key = relationKey(item);
-      if (next[key] === undefined) next[key] = true;
-    }
-    selectedRelated.value = next;
-  },
-  { immediate: true },
-);
 
 /** 用 store 里已加载的资产给关联行补标题 */
 function assetTitle(type: HitKind, id: string) {
@@ -663,6 +630,8 @@ interface EditableExperience {
   cause: string;
   solution: string;
   lesson: string;
+  domain?: string;
+  tags?: string[];
   /** 该经验当前挂载的知识 id（保存时在此基础上追加新增关联） */
   knowledgeIds: string[];
   /** 载入时的字段快照：保存时对比，只有改过的才提交更新 */
@@ -674,6 +643,9 @@ interface EditableKnowledge {
   title: string;
   summary: string;
   content: string;
+  category?: string;
+  domain?: string;
+  tags?: string[];
   /** 手动「添加」进来的已有知识：保存时挂到本日记的经验上（experience_knowledge） */
   added?: boolean;
   /** 新建模式手动「新建知识」的空白卡：保存时创建知识再挂关联 */
@@ -750,10 +722,7 @@ const knowledgeChoices = computed(() => {
 });
 
 function openKnowledgePicker() {
-  // 知识要经经验卡关联：编辑模式看已沉淀经验，新建模式看手动卡或 AI 候选（保存时都会创建经验）
-  const hasExperience = isEdit.value
-    ? editExperiences.value.length > 0
-    : editExperiences.value.some((item) => item.title.trim()) || candidates.value.some((item) => item.keep);
+  const hasExperience = editExperiences.value.some(item => item.id || (item.title.trim() && item.problem.trim()));
   if (!hasExperience) {
     ui.toast("先在经验提炼里添加经验卡，知识要经经验卡才能关联", "error");
     return;
@@ -821,6 +790,7 @@ const pickableDiaries = computed(() => {
   const existing = new Set(related.value.map((item) => Number(item.id)));
   const kw = pickKeyword.value.trim().toLowerCase();
   return library.diaries.filter((diary) => {
+    if (isEdit.value && String(diary.id) === String(route.params.id)) return false;
     if (existing.has(Number(diary.id))) return false;
     if (!kw) return true;
     return diary.title.toLowerCase().includes(kw) || (diary.summary ?? "").toLowerCase().includes(kw);
@@ -829,7 +799,9 @@ const pickableDiaries = computed(() => {
 
 /** 添加到相关记录列表，新行由 watch 默认勾选；弹窗保持打开以便连续添加 */
 function addManualRelatedDiary(diary: (typeof library.diaries)[number]) {
+  if (isEdit.value && String(diary.id) === String(route.params.id)) return;
   if (related.value.some((item) => Number(item.id) === Number(diary.id))) return;
+  removedRelated.delete(`diary-${diary.id}`);
   relatedList.value = [
     ...relatedList.value,
     {
@@ -838,7 +810,7 @@ function addManualRelatedDiary(diary: (typeof library.diaries)[number]) {
       title: diary.title,
       summary: diary.summary ?? "",
       score: null,
-      linked: false,
+      linked: true,
     },
   ];
   ui.toast(`已添加《${diary.title}》`);
@@ -854,6 +826,7 @@ watch(
 );
 
 async function recallRelated() {
+  const version = ++recallVersion;
   const query = [form.title, form.summary, form.content]
     .map((text) => text.trim())
     .filter(Boolean)
@@ -861,8 +834,8 @@ async function recallRelated() {
   if (query.replace(/\s/g, "").length < 15) return;
   relatedLoading.value = true;
   try {
-    // 松阈值（0.4）：保存前的关联挑选宁可多给，由人来筛
-    const result = await semanticSearch(query, ["diary", "experience", "knowledge"], 8, 0.4);
+    const result = await semanticSearch(query, ["diary"], 8, 0.65);
+    if (version !== recallVersion) return;
     const hits = result.available ? result.hits : [];
     const linkedKeys = new Set(
       relatedList.value.filter((item) => item.linked).map(relationKey),
@@ -870,7 +843,9 @@ async function recallRelated() {
     relatedList.value = [
       ...relatedList.value.filter((item) => item.linked),
       ...hits
-        .filter((hit) => !linkedKeys.has(`${hit.kind}-${hit.id}`))
+        .filter((hit) => hit.score >= 0.65 && !linkedKeys.has(`${hit.kind}-${hit.id}`)
+          && !removedRelated.has(`${hit.kind}-${hit.id}`)
+          && (!isEdit.value || String(hit.id) !== String(route.params.id)))
         .map((hit) => ({
           type: hit.kind,
           id: String(hit.id),
@@ -883,7 +858,7 @@ async function recallRelated() {
   } catch {
     // 召回是增强信息，失败静默，不阻塞保存主流程
   } finally {
-    relatedLoading.value = false;
+    if (version === recallVersion) relatedLoading.value = false;
   }
 }
 
@@ -891,7 +866,6 @@ async function recallRelated() {
 function collectRelatedIds() {
   const relatedDiaryIds = new Set<number>();
   for (const item of related.value) {
-    if (!selectedRelated.value[relationKey(item)]) continue;
     if (item.type === "diary") {
       // 勾旧日记 = 只建立 diary—diary 关联；经验卡留在它自己的来源日记下，不重复挂载
       relatedDiaryIds.add(Number(item.id));
@@ -924,6 +898,7 @@ function commitTitle(event: Event) {
 }
 
 onBeforeUnmount(() => {
+  window.clearTimeout(previewCloseTimer);
   window.clearTimeout(savedTimer);
   window.clearTimeout(recallTimer);
   window.removeEventListener("resize", resizeAutosize);
@@ -932,6 +907,23 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   window.addEventListener("resize", resizeAutosize);
   await library.hydrate();
+  const cachedEditor = editingOnReturn.get(route.fullPath);
+  if (cachedEditor) {
+    editingOnReturn.delete(route.fullPath);
+    const state = JSON.parse(cachedEditor) as ReturnType<typeof relatedNavigationState>;
+    Object.assign(form, state.form);
+    tags.value = state.tags;
+    editExperiences.value = state.experiences;
+    editKnowledges.value = state.knowledge;
+    relatedList.value = state.related;
+    state.removed.forEach(key => removedRelated.add(key));
+    baseline.value = state.baseline;
+    restoredDraftId.value = state.restoredDraftId;
+    await nextTick();
+    window.clearTimeout(recallTimer);
+    resizeAutosize();
+    return;
+  }
   if (!isEdit.value) {
     // 从草稿中心恢复：?restoreDraft=<id> 灌回表单（草稿保留，保存成功后才删）
     const draftId = String(route.query.restoreDraft ?? "");
@@ -1114,13 +1106,26 @@ async function organize() {
     form.summary = result.summary ?? "";
     form.content = result.content;
     tags.value = [...(result.tags ?? [])];
-    candidates.value = (result.experiences ?? []).map((item) => ({
-      ...item,
-      keep: false,
-      keepKnowledge: false,
-    }));
-    organized.value = true;
-    ui.toast(candidates.value.length ? "已整理，勾选要留下的经验后再保存" : "已整理日记");
+    for (const item of result.experiences ?? []) {
+      if (!editExperiences.value.some(card => card.title.trim() === item.title.trim()
+          || card.problem.trim() === item.problem.trim())) {
+        editExperiences.value.push({
+          id: "", title: item.title, problem: item.problem, cause: item.cause ?? "",
+          solution: item.solution ?? "", lesson: item.lesson ?? "", domain: item.domain, tags: item.tags,
+          knowledgeIds: [], origin: "",
+        });
+      }
+      const knowledge = item.knowledge;
+      if (knowledge?.title?.trim() && knowledge.content?.trim()
+          && !editKnowledges.value.some(card => card.title.trim() === knowledge.title.trim())) {
+        editKnowledges.value.push({
+          id: "", title: knowledge.title, summary: knowledge.summary ?? "", content: knowledge.content,
+          category: knowledge.category, domain: knowledge.domain, tags: knowledge.tags,
+          isNew: true, origin: "",
+        });
+      }
+    }
+    ui.toast("已整理，可编辑经验和知识后再保存");
   } catch (error) {
     organizeError.value = errorMessage(error, "整理失败");
     ui.toast(organizeError.value, "error");
@@ -1129,44 +1134,10 @@ async function organize() {
   }
 }
 
-async function saveSelectedExperiences(diaryId: string, extraKnowledgeIds: string[] = []) {
-  const selected = candidates.value.filter((item) => item.keep);
-  for (const item of selected) {
-    const knowledge = item.keepKnowledge ? item.knowledge : null;
-    await createExperience({
-      diaryId,
-      title: item.title,
-      problem: item.problem,
-      cause: item.cause,
-      solution: item.solution,
-      lesson: item.lesson,
-      domain: item.domain,
-      tags: item.tags ?? [],
-      // 「添加」进来的已有知识挂到本日记全部经验上（与编辑模式同语义）
-      knowledgeIds: extraKnowledgeIds,
-      newKnowledge: knowledge
-        ? [
-            {
-              title: knowledge.title,
-              category: knowledge.category,
-              domain: knowledge.domain,
-              summary: knowledge.summary,
-              content: knowledge.content ?? "",
-              tags: knowledge.tags ?? [],
-            },
-          ]
-        : [],
-    });
-  }
-  if (selected.length) {
-    await Promise.all([library.refreshExperiences(), library.refreshKnowledge()]);
-  }
-}
-
 /** 新建模式手动经验卡：随保存逐条落库；已有知识关联挂到每条经验上（与编辑模式同语义） */
 async function saveManualExperiences(diaryId: string, knowledgeIds: string[]) {
   for (const item of editExperiences.value) {
-    if (!item.title.trim()) continue; // 没写标题的空白卡不落库
+    if (item.id || !item.title.trim() || !item.problem.trim()) continue;
     await createExperience({
       diaryId,
       title: item.title.trim(),
@@ -1174,8 +1145,8 @@ async function saveManualExperiences(diaryId: string, knowledgeIds: string[]) {
       cause: item.cause,
       solution: item.solution,
       lesson: item.lesson,
-      domain: tags.value[0] ?? "项目开发",
-      tags: [...tags.value],
+      domain: item.domain || tags.value[0] || "项目开发",
+      tags: item.tags ?? [...tags.value],
       knowledgeIds,
     });
   }
@@ -1184,17 +1155,19 @@ async function saveManualExperiences(diaryId: string, knowledgeIds: string[]) {
 
 /** 新建模式手动「新建知识」的空白卡：创建知识并挂到本日记全部经验上（sourceExperienceIds 即 experience_knowledge） */
 async function saveManualKnowledges(diaryId: string) {
-  const blanks = editKnowledges.value.filter((item) => !item.id);
+  const blanks = editKnowledges.value.filter((item) => !item.id && item.title.trim() && item.content.trim());
   if (!blanks.length) return;
   const experienceIds = library.experiences
     .filter((item) => item.diaryId === String(diaryId))
     .map((item) => item.id);
-  if (!experienceIds.length) return; // save() 已保证有经验卡，这里兜底
   for (const item of blanks) {
     await library.createKnowledge({
       title: item.title.trim() || "未命名知识",
       summary: item.summary,
       content: item.content,
+      domain: item.domain,
+      category: item.category,
+      tags: item.tags,
       sourceExperienceIds: experienceIds,
     });
   }
@@ -1203,12 +1176,23 @@ async function saveManualKnowledges(diaryId: string) {
 
 async function save() {
   if (!canSave.value) return;
+  if (editExperiences.value.some(item => !item.id
+      && [item.title, item.problem, item.cause, item.solution, item.lesson].some(value => value.trim())
+      && (!item.title.trim() || !item.problem.trim()))) {
+    ui.toast("请为新增经验填写标题和问题", "error");
+    return;
+  }
+  if (editKnowledges.value.some(item => !item.id && [item.title, item.summary, item.content].some(value => value.trim())
+      && (!item.title.trim() || !item.content.trim()))) {
+    ui.toast("请为新增知识填写标题和正文", "error");
+    return;
+  }
   // 知识要经经验卡关联：新模式有知识卡但没有任何经验来源时阻止保存，避免关联无处挂载
-  if (!isEdit.value && editKnowledges.value.length) {
+  if (!isEdit.value && editKnowledges.value.some(item => item.id)) {
     const hasExperience =
-      editExperiences.value.some((item) => item.title.trim()) || candidates.value.some((item) => item.keep);
+      editExperiences.value.some((item) => item.title.trim());
     if (!hasExperience) {
-      ui.toast("知识要经经验卡关联：先添加经验卡（或勾选 AI 整理出的经验）再保存", "error");
+      ui.toast("请先添加经验卡，再关联已有知识", "error");
       return;
     }
   }
@@ -1245,6 +1229,7 @@ async function save() {
       // 经验/知识卡片有改动才提交：避免无谓地刷新 updatedAt 和重建向量
       const addedKnowledge = editKnowledges.value.filter((item) => item.added);
       for (const item of editExperiences.value) {
+        if (!item.id) continue;
         // 新增关联挂到本日记的全部经验上（知识关联面板展示的是日记维度的并集）
         const mergedKnowledgeIds = addedKnowledge.length
           ? [...new Set([...item.knowledgeIds, ...addedKnowledge.map((k) => k.id)])]
@@ -1263,6 +1248,7 @@ async function save() {
         }
       }
       for (const item of editKnowledges.value) {
+        if (!item.id) continue;
         if (item.origin !== knowledgeOrigin(item)) {
           await library.updateKnowledge(item.id, {
             title: item.title,
@@ -1273,7 +1259,6 @@ async function save() {
         }
       }
       // 新增关联已落库，卡片从「待挂载」转正
-      for (const item of editKnowledges.value) item.added = false;
     }
     if (restoredDraftId.value) {
       // 草稿已正式落库，删除草稿记录
@@ -1285,18 +1270,16 @@ async function save() {
       const addedKnowledgeIds = editKnowledges.value
         .filter((item) => item.id && item.added)
         .map((item) => item.id);
-      await saveSelectedExperiences(id, addedKnowledgeIds);
-      if (!isEdit.value) {
-        await saveManualExperiences(id, addedKnowledgeIds);
-        await saveManualKnowledges(id);
-      }
+      await saveManualExperiences(id, addedKnowledgeIds);
+      await saveManualKnowledges(id);
+      for (const item of editKnowledges.value) item.added = false;
     } catch (error) {
       ui.toast(errorMessage(error, "日记已保存，经验没有写上。可以到详情里再提炼。"), "error");
       router.push(`/diaries/${id}`);
       return;
     }
     const savedExperiences =
-      candidates.value.some((item) => item.keep) || editExperiences.value.some((item) => item.title.trim());
+      editExperiences.value.some((item) => item.title.trim());
     ui.toast(savedExperiences ? "日记和经验已保存" : isEdit.value ? "日记已更新" : "日记已保存");
     // 就地成功反馈，再执行原有跳转
     savedFlash.value = true;
@@ -1560,21 +1543,22 @@ async function save() {
   white-space: nowrap;
 }
 
-/* 添加相关日记弹窗的行（与草稿页同款） */
-.pick-title {
-  color: var(--ink);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.diary-picker-search {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+  border: 1px solid var(--line-2); border-radius: 8px; color: var(--ink-2);
 }
-
-.pick-sub {
-  color: var(--faint);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.diary-picker-search:focus-within { border-color: var(--line-1); }
+.diary-picker-search input {
+  flex: 1; min-width: 0; padding: 2px; border: 0; outline: 0;
+  background: transparent; color: var(--ink); font: inherit;
+}
+.diary-picker-list { border: 0; padding: 0; }
+.diary-picker-row { align-items: center; gap: 10px; color: var(--ink-2); }
+.diary-picker-row .pick-text { flex: 1; }
+.diary-picker-row :deep(svg) { flex: none; }
+.diary-picker-empty {
+  display: grid; justify-items: center; gap: 8px; padding: 22px 12px;
+  border-radius: 8px; background: var(--surface-2); font-size: 13px;
 }
 
 /* 勾选留下的卡片轻微提亮，与未选的区分开 */
@@ -1979,7 +1963,7 @@ async function save() {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 9px 32px 9px 12px;
   border-radius: 8px;
   background: var(--surface-2);
   cursor: pointer;
@@ -1996,43 +1980,22 @@ async function save() {
   border-radius: 3px;
 }
 
-/* 复选框：无彩色体系，替代浏览器默认蓝色 */
-.related-row input[type="checkbox"] {
-  appearance: none;
-  flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  margin: 3px 0 0;
-  border: 1px solid var(--line-1);
-  border-radius: 4px;
+.related-remove {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-2);
   background: transparent;
   cursor: pointer;
-  position: relative;
-  transition: background 0.14s, border-color 0.14s;
 }
-
-.related-row input[type="checkbox"]:hover:not(:disabled) {
-  /* 悬停克制提示：只加深边框，不整框填充 */
-  border-color: var(--ink);
+.related-remove:hover, .related-remove:focus-visible {
+  color: var(--ink);
+  background: var(--hover);
 }
-
-.related-row input[type="checkbox"]:checked {
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-.related-row input[type="checkbox"]:checked::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 5px;
-  height: 9px;
-  border: solid var(--paper);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
 .related-text {
   flex: 1;
   min-width: 0;
@@ -2078,28 +2041,6 @@ async function save() {
 }
 
 /* hover 显形的详情入口（ref-pill 哲学：默认安静，交互时显形） */
-.related-open {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  border: 0;
-  background: transparent;
-  color: var(--mute);
-  font-size: 12px;
-  line-height: 1;
-  padding: 3px 2px;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s;
-}
-
-.related-row:hover .related-open {
-  opacity: 1;
-}
-
-.related-open:hover {
-  color: var(--ink);
-}
-
 /* ---------- 快速预览 Popover：向左展开，不遮当前行、无遮罩 ---------- */
 .hit-pop {
   position: absolute;
@@ -2114,6 +2055,14 @@ async function save() {
   box-shadow: var(--shadow-sm);
   text-align: left;
   cursor: default;
+}
+
+.hit-pop::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 11px;
 }
 
 .hit-pop-head {

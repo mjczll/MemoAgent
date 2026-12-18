@@ -132,7 +132,7 @@ public final class ConversationPrompts {
             incident：用户是否讲了一件已经发生的具体事情。只是在问概念则为 false。
             incident 为 true 时，title、domain、tags、summary、content、problem、cause、solution、lesson 只能整理用户原话；用户没有说到的字段写空字符串 ""，不要写「待补充」，也不要自己编内容。缺哪个字段就空哪个，真实优先于完整。
             diaryOnly：用户只想记日记，或素材只能还原经过、没有足够的可复用经验时填 true。明确的问题与可复用收获足以提出经验；没有确认原因或实际做过解决尝试时，这些字段留空。
-            没有用户亲口总结的 lesson 时，如果现有经历支持一个可复用、能被验证的下一步，可以提供 suggestedLesson，并用 suggestedLessonEvidence 引用该判断依据的用户原话。候选写成对未来的建议，不写成已经验证的结论，也不填进 lesson、cause 或 solution。
+            用户明确指出结果的局限时，可以把这种判断提炼为 lesson，并引用用户原话。例如重做熟悉材料的分数只能说明本次重做表现，不能证明整体能力提高。若用户还提出换新材料验证，保留将来时。没有用户亲口表达的收获时，若经历支持可复用且可验证的下一步，可以提供 suggestedLesson，用 suggestedLessonEvidence 引用原话依据，不把候选填进 lesson、cause 或 solution。
             incident 为 false 时，这些正文字段留空，tags 返回空数组。
             domain：领域分类，要具体（如「缓存」「Spring」「数据库」）。提示词里给了「已有领域」列表时优先从中选一个；确实没有合适的才起新名字。禁止使用过于宽泛的领域名（如「项目开发」「未分类」「其他」），已有领域列表里只剩下宽泛名字时也必须按内容起新的、具体的名字。
             四个字段的语义，判断时保持一致：
