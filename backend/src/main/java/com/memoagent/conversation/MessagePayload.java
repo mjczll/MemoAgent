@@ -18,6 +18,8 @@ public class MessagePayload {
 
     /** 自然收尾时已主动提示整理，按事件最多提示一次。 */
     private boolean organizeSuggested;
+    private boolean draftDeleted;
+    private Long organizeRequestMessageId;
     private String retrievalStatus;
 
     private DiaryFollowUp diaryFollowUp;

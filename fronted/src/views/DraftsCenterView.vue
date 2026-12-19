@@ -88,7 +88,6 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { discardConversationDraft } from "@/api/conversation";
 import { discardDiaryFollowUp, listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
 import { useConversationStore } from "@/stores/conversation";
 import type { ConversationListItem } from "@/api/conversation";
@@ -232,7 +231,7 @@ async function confirmRemove() {
   try {
     if (item.kind === "ai") {
       // AI 草稿：丢掉草稿内容但保留对话本身
-      await discardConversationDraft(item.id);
+      await conversations.discardDraft(item.id);
       ui.toast("草稿已删除，对话已保留");
       await load(true);
     } else if (item.kind === "followUp") {

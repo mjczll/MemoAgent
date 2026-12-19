@@ -22,6 +22,12 @@ public final class DraftSanitizer {
             "先不关联",
             "写入知识库",
             "帮我整理",
+            "帮我重新整理这份草稿",
+            "帮我重新整理",
+            "重新整理这份草稿",
+            "重新整理成草稿",
+            "重新整理",
+            "再整理一次",
             "帮我保存",
             "保存这次回顾",
             "存下来",
@@ -32,6 +38,9 @@ public final class DraftSanitizer {
             "两个都要",
             "先不写"
     ).stream().sorted(Comparator.comparingInt(String::length).reversed()).toList();
+
+    private static final java.util.regex.Pattern OBSERVATION_SCOPE = java.util.regex.Pattern.compile(
+            "(?:约|大概|大约)?[0-9零一二两三四五六七八九十百]+(?:[.．][0-9]+)?\\s*(?:公里|千米|小时|分钟|天|周|轮|次)(?:左右|内)?");
 
     private DraftSanitizer() {
     }
@@ -154,7 +163,7 @@ public final class DraftSanitizer {
         String certainty = normalizeCertainty(source.getCauseCertainty());
         boolean causeFieldBlank = source.getCause() == null || source.getCause().isBlank();
         boolean causeKept = !draft.getCause().isBlank();
-        if (causeKept && (isEarlierHypothesis(draft.getCauseEvidence(), lines) || lines.stream().anyMatch(line ->
+        if (causeKept && (isEarlierHypothesis(draft.getCauseEvidence(), lines) || CONFIRMED.equals(certainty) && lines.stream().anyMatch(line ->
                 line.matches(".*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*")
                 && evidenceSupported(draft.getCauseEvidence(), List.of(line), MIN_EVIDENCE_CHARS)))) {
             draft.setCause("");
@@ -173,6 +182,10 @@ public final class DraftSanitizer {
             } else {
                 draft.setCauseCertainty("");
             }
+        } else if (certProvided && ("SUSPECTED".equals(certainty) || "UNCERTAIN".equals(certainty))) {
+            draft.setCause("可能原因（尚未验证）：" + draft.getCause());
+            draft.setCauseCertainty(certainty);
+            draft.setNeedsValidation(true);
         } else if (!CONFIRMED.equals(certainty)) {
             draft.setCause("");
             draft.setCauseEvidence("");
@@ -189,6 +202,7 @@ public final class DraftSanitizer {
                 }
                 String observed = line.replaceFirst("[。！？.!?]+$", "");
                 String boundary = "具体原因尚未确认。";
+                String scopedObservation = scopedObservation(line, result[1]);
                 if (!diaryOnlyRequested && draft.getLesson().isBlank()) {
                     draft.setIncident(true);
                     draft.setDiaryOnly(false);
@@ -196,23 +210,30 @@ public final class DraftSanitizer {
                             .map(String::strip)
                             .filter(sentence -> evidenceSupported(result[1], List.of(sentence), MIN_RESULT_EVIDENCE))
                             .findFirst().orElse(observed);
-                    draft.setLesson(draft.getCause().isBlank()
+                    if (!scopedObservation.isBlank()) observation = scopedObservation;
+                    draft.setLesson(!CONFIRMED.equals(draft.getCauseCertainty())
                             ? observation + "。这次记录的是整套做法的结果，" + boundary : observation + "。");
                     draft.setLessonEvidence(line);
                     draft.setNeedsValidation(true);
                 }
-                if (draft.getCause().isBlank() && !statesUncertainCause(draft.getSummary()) && lines.stream().anyMatch(
+                if (!CONFIRMED.equals(draft.getCauseCertainty()) && !statesUncertainCause(draft.getSummary()) && lines.stream().anyMatch(
                         candidate -> isEarlierHypothesis(candidate, lines))) {
                     String problemText = problem[1].replaceFirst("[。！？.!?]+$", "");
                     draft.setTitle(Texts.truncate(problemText.split("[，,。；;]", 2)[0], 32) + "与调整结果");
                     draft.setSummary(problemText + "。" + observed + "。" + boundary);
+                }
+                if (!scopedObservation.isBlank()
+                        && draft.getTitle().matches("(?s).*(?:不再出现|没有再出现|彻底解决|完全恢复|已经解决).*")
+                        && !OBSERVATION_SCOPE.matcher(draft.getTitle()).find()) {
+                    String problemText = problem[1].split("[，,。；;]", 2)[0];
+                    draft.setTitle(Texts.truncate(problemText, 32) + "与处理后的观察");
                 }
                 break;
             }
         }
         for (int index = 0; index < claims.size(); index++) {
             ContentClaim claim = claims.get(index);
-            if (draft.getCause().isBlank() && isEarlierHypothesis(claim.getEvidence(), lines)) {
+            if (!CONFIRMED.equals(draft.getCauseCertainty()) && isEarlierHypothesis(claim.getEvidence(), lines)) {
                 String hypothesis = claim.getEvidence().strip().replaceFirst("[。！？.!?]+$", "");
                 claims.set(index, new ContentClaim("我当时的猜测是：“" + hypothesis + "。”"
                         + (result[1].isBlank() ? "这个判断还需要验证。" : "这次只观察到了调整后的结果，还不能据此确定具体原因。"),
@@ -246,6 +267,21 @@ public final class DraftSanitizer {
             draft.setResultEvidence("");
         }
         return draft;
+    }
+
+    private static String scopedObservation(String line, String resultEvidence) {
+        String[] clauses = line.split("[，,。；;！？\\r\\n]");
+        for (int index = 0; index < clauses.length; index++) {
+            String clause = clauses[index].strip();
+            if (!OBSERVATION_SCOPE.matcher(clause).find()) continue;
+            String candidate = clause;
+            for (int following = index + 1; following < clauses.length && following <= index + 3; following++) {
+                if (clauses[following].strip().matches("^(?:不过|但是|然而|我不知道|下次|后来).*")) break;
+                candidate += "，" + clauses[following].strip();
+            }
+            if (evidenceSupported(resultEvidence, List.of(candidate), MIN_RESULT_EVIDENCE)) return candidate;
+        }
+        return "";
     }
 
     private static boolean isVerificationPlan(String text) {
@@ -661,7 +697,7 @@ public final class DraftSanitizer {
                 rest = rest.substring(lead.length());
             }
         }
-        for (String prefix : new String[]{"刚才", "之前", "前面", "上面", "关于", "那个", "这个", "的"}) {
+        for (String prefix : new String[]{"刚才", "之前", "前面", "上面", "关于", "那个", "这个", "这份", "的"}) {
             if (rest.startsWith(prefix)) {
                 return true;
             }

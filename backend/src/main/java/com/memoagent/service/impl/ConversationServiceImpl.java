@@ -296,10 +296,28 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    @Transactional
     public ConversationDetailVO discardDraft(Long id) {
         Conversation conversation = requireOwned(id);
-        if (readDraft(conversation.getDraftJson()) == null) {
+        StoredDraft draft = readDraft(conversation.getDraftJson());
+        if (draft == null) {
             throw BusinessException.badRequest("这次对话没有可丢弃的草稿");
+        }
+        List<ConversationMessage> history = messages(id);
+        Long anchor = draft.getPreviewAfterMessageId();
+        ConversationMessage previewMessage = history.reversed().stream()
+                .filter(message -> ASSISTANT.equals(message.getRole()) && Objects.equals(anchor, message.getId()))
+                .findFirst().orElseGet(() -> history.reversed().stream()
+                        .filter(message -> ASSISTANT.equals(message.getRole())).findFirst().orElse(null));
+        if (previewMessage != null) {
+            MessagePayload payload = readPayload(previewMessage.getPayloadJson());
+            payload.setDraftDeleted(true);
+            payload.setOrganizeSuggested(false);
+            payload.setReady(false);
+            ConversationMessage patch = new ConversationMessage();
+            patch.setId(previewMessage.getId());
+            patch.setPayloadJson(writeJson(payload));
+            messageMapper.updateById(patch);
         }
         // updateById 默认跳过 null 字段，清空 draft_json 必须走显式 set
         LocalDateTime now = LocalDateTime.now();
@@ -772,7 +790,14 @@ public class ConversationServiceImpl implements ConversationService {
         if (latestUserId != null && EventAttribution.hasPendingSegments(segments, latestUserId)) {
             throw BusinessException.badRequest("这件事的归属还没有确认，请先说明要整理哪一件事");
         }
-        List<String> userLines = EventAttribution.eventSegmentLines(history, segments, targetEventId);
+        Set<Long> requestIds = new java.util.HashSet<>();
+        for (ConversationMessage message : history) {
+            Long requestId = readPayload(message.getPayloadJson()).getOrganizeRequestMessageId();
+            if (requestId != null) requestIds.add(requestId);
+        }
+        List<String> userLines = EventAttribution.eventSegmentLines(
+                history.stream().filter(message -> !requestIds.contains(message.getId())).toList(),
+                segments.stream().filter(segment -> !requestIds.contains(segment.getMessageId())).toList(), targetEventId);
         if (userLines.isEmpty()) {
             if (targetEventId == null && EventAttribution.hasPendingSegments(segments, null)) {
                 throw BusinessException.badRequest("这件事的归属还没有确认，请先说明要整理哪一件事");
@@ -806,7 +831,7 @@ public class ConversationServiceImpl implements ConversationService {
                 draft.getCauseCertainty(), draft.getResultStatus());
         draft.setEventId(targetEventId);
         draft.setPreviewAfterMessageId(draftPreviewAnchor(history));
-        draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || !StringUtils.hasText(draft.getCause())
+        draft.setKnowledgeCandidates(!draft.hasCompleteExperience() || !DraftSanitizer.CONFIRMED.equals(draft.getCauseCertainty()) || !StringUtils.hasText(draft.getCause())
                 || !StringUtils.hasText(draft.getSolution()) || storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
@@ -932,6 +957,7 @@ public class ConversationServiceImpl implements ConversationService {
                 : OrganizeReady.Evaluation.fail(attribution.pending() ? "事件归属待确认" : "无效回复");
         turn.payload().setReady(evaluation.ready());
         turn.payload().setReadyBasis(evaluation.basis());
+        if (OrganizeReady.BASIS_CONTEXTUAL.equals(evaluation.basis())) turn.payload().setOrganizeRequestMessageId(userMessageId);
         turn.payload().setReadyTargetEventId(evaluation.targetEventId());
         turn.payload().setReadyFailureReason(evaluation.reason());
         if (meaningful && !attribution.pending()) {
@@ -1050,6 +1076,7 @@ public class ConversationServiceImpl implements ConversationService {
                 }
                 payload.setReady(evaluation.ready());
                 payload.setReadyBasis(evaluation.basis());
+                if (OrganizeReady.BASIS_CONTEXTUAL.equals(evaluation.basis())) payload.setOrganizeRequestMessageId(turn.userMessageId);
                 payload.setReadyTargetEventId(evaluation.targetEventId());
                 payload.setReadyFailureReason(evaluation.reason());
             } else {
@@ -1563,6 +1590,7 @@ public class ConversationServiceImpl implements ConversationService {
             }
             ConversationMessage message = history.get(index);
             prompt.append(message.getRole()).append("：").append(message.getText()).append("\n");
+            if (readPayload(message.getPayloadJson()).isDraftDeleted()) prompt.append("[该事件的草稿已删除]\n");
         }
         prompt.append("用户刚才说：").append(text).append("\n");
         prompt.append("候选记录（用户过去写过的日记、经验和知识，按相关度从高到低）：\n");
@@ -1960,8 +1988,15 @@ public class ConversationServiceImpl implements ConversationService {
         List<ConversationMessage> history = messages(conversationId);
         Set<Long> existing = segmentMode ? eventStore.eventIds(conversationId) : EventAttribution.existingEventIds(history);
         Map<Long, String> topics = segmentMode ? eventStore.topics(conversationId) : EventAttribution.eventTopics(history);
-        return OrganizeReady.evaluate(kind, userText, admission, conversation.getCurrentEventId(), existing, topics,
-                eventId -> DraftSanitizer.storyLines(materialOfEvent(conversationId, eventId)));
+        Long eventId = conversation.getCurrentEventId();
+        if (admission != null && OrganizeReady.BASIS_CONTEXTUAL.equals(admission.basis())
+                && eventId != null && existing.contains(eventId) && history.stream().anyMatch(message -> ASSISTANT.equals(message.getRole())
+                    && Objects.equals(eventId, message.getEventId()) && readPayload(message.getPayloadJson()).isDraftDeleted())) {
+            return OrganizeReady.contextual(userText, admission, eventId,
+                    DraftSanitizer.storyLines(materialOfEvent(conversationId, eventId)));
+        }
+        return OrganizeReady.evaluate(kind, userText, admission, eventId, existing, topics,
+                targetId -> DraftSanitizer.storyLines(materialOfEvent(conversationId, targetId)));
     }
 
     private OrganizeReady.Evaluation evaluateStreamInterview(ActiveTurn turn, String kind, OrganizeReady.Admission admission) {
@@ -2063,7 +2098,8 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private boolean mentionOrganize(MessagePayload payload) {
-        return payload.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(payload.getReadyBasis());
+        return payload.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(payload.getReadyBasis())
+                || OrganizeReady.BASIS_CONTEXTUAL.equals(payload.getReadyBasis());
     }
 
     private String lastInterviewReply(Conversation conversation) {

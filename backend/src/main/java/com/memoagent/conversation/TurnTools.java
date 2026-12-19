@@ -226,7 +226,7 @@ public class TurnTools {
     @Tool(name = "offerOrganize", description = "提交整理准入证据。具体问题加上明确原因、实际尝试或明确收获时提交对应依据；用户明确委托整理时提交 EXPLICIT。准入只表示具备素材，采访是否收尾由 reportInterviewEnd 表示。证据必须来自目标事件用户原话。")
     public String offerOrganize(
             @ToolParam(description = "目标事件编号；通常省略（=当前主事件）；只有整理其他事件时才填系统备注里的编号，不要编造", required = false) Long targetEventId,
-            @ToolParam(description = "准入依据：CAUSE（明确原因）/ SOLUTION（实际尝试，失败也算）/ LESSON（明确收获）；用户明确命令整理时填 EXPLICIT") String basis,
+            @ToolParam(description = "准入依据：CAUSE / SOLUTION / LESSON / EXPLICIT；当前事件的草稿已删除且用户整句明确委托重做时填 CONTEXTUAL，附此前事件原话及本轮完整请求") String basis,
             @ToolParam(description = "证明具体问题的用户原话连续片段（逐字一致，至少 4 字）", required = false) String problemEvidence,
             @ToolParam(description = "证明原因/尝试/收获的用户原话连续片段（逐字一致，至少 4 字，不能与问题证据相同）", required = false) String supportingEvidence) {
         organize = true;

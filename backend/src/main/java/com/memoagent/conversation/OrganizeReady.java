@@ -24,6 +24,7 @@ public final class OrganizeReady {
     public static final String BASIS_SOLUTION = "SOLUTION";
     public static final String BASIS_LESSON = "LESSON";
     public static final String BASIS_EXPLICIT = "EXPLICIT";
+    public static final String BASIS_CONTEXTUAL = "CONTEXTUAL";
 
     // 纯现象不能作为实际尝试。整段匹配，避免误拒含具体操作的失败尝试。
     private static final java.util.regex.Pattern SYMPTOM_ONLY = java.util.regex.Pattern.compile(
@@ -60,6 +61,23 @@ public final class OrganizeReady {
     }
 
     private OrganizeReady() {
+    }
+
+    /** 模型判断整句是在委托重做，后端核对被引用的本轮请求和此前的事件素材。 */
+    public static Evaluation contextual(String text, Admission admission, Long eventId, List<String> material) {
+        if (admission == null || !BASIS_CONTEXTUAL.equals(admission.basis()) || eventId == null
+                || declinesOrganize(text) || (admission.targetEventId() != null && !eventId.equals(admission.targetEventId()))) {
+            return Evaluation.fail("缺少当前事件的重整指令");
+        }
+        String request = DraftSanitizer.normalizeEvidence(text);
+        if (request.length() < MIN_ADMISSION_EVIDENCE
+                || !request.equals(DraftSanitizer.normalizeEvidence(admission.supportingEvidence()))) {
+            return Evaluation.fail("重整指令与用户原话不一致");
+        }
+        List<String> earlier = material.stream()
+                .filter(line -> !request.contains(DraftSanitizer.normalizeEvidence(line))).toList();
+        return DraftSanitizer.evidenceSupported(admission.problemEvidence(), earlier, MIN_ADMISSION_EVIDENCE)
+                ? Evaluation.pass(eventId, BASIS_CONTEXTUAL) : Evaluation.fail("缺少原事件素材");
     }
 
     /**
@@ -208,7 +226,7 @@ public final class OrganizeReady {
         }
         String tail = normalized.substring(index);
         // 去掉开头的语气/指示词
-        String[] leading = {"一下", "刚才的", "刚才", "之前的", "之前", "前面的", "上面", "关于", "那个", "这个", "的", "这次", "这段", "那些", "这些"};
+        String[] leading = {"一下", "刚才的", "刚才", "之前的", "之前", "前面的", "上面", "关于", "那个", "这个", "这份", "的", "这次", "这段", "那些", "这些"};
         boolean changed = true;
         while (changed) {
             changed = false;
@@ -236,7 +254,7 @@ public final class OrganizeReady {
             return null;
         }
         // 泛称不是具体目标
-        if (Set.of("回顾", "这些", "那些", "一下", "内容", "东西", "它", "本次", "刚才", "成日记", "成").contains(tail)) {
+        if (Set.of("回顾", "这些", "那些", "一下", "内容", "草稿", "成草稿", "东西", "它", "本次", "刚才", "成日记", "成").contains(tail)) {
             return null;
         }
         return tail;
@@ -248,6 +266,8 @@ public final class OrganizeReady {
             "只写日记",
             "就这样吧",
             "帮我整理",
+            "重新整理",
+            "再整理一次",
             "整理一下",
             "可以整理",
             "整理成日记",
@@ -269,7 +289,7 @@ public final class OrganizeReady {
     }
 
     /** 否定整理指令：「先不用帮我整理」「别整理了」「这次先不整理」——不能仅因为命中短语就放行。 */
-    private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(再)?(帮我|给我)?(整理|保存|记录|写入|存下来|记一下|记日记|写日记)[了啦啊吧呢]*";
+    private static final String NEGATED = "(先|暂时|暂|今天|这次|现在|还)?(先不用|先不|先别|不用|不要|不需要|不必|不|别)(要)?(?:再|重新)?(?:帮我|给我)?(?:再|重新)?(整理|保存|记录|写入|存下来|记一下|记日记|写日记)[了啦啊吧呢]*";
 
     public static boolean declinesOrganize(String text) {
         if (text == null || text.isBlank() || explicit(text)) return false;

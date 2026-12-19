@@ -432,7 +432,7 @@ const draftOnReturn = new Map<string, string>();
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { errorMessage } from "@/api/http";
-import { discardConversationDraft, fetchRelated, type ConversationSupplement, type RecallHit } from "@/api/conversation";
+import { fetchRelated, type ConversationSupplement, type RecallHit } from "@/api/conversation";
 import EmptyState from "@/components/base/EmptyState.vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import SuggestCombo from "@/components/base/SuggestCombo.vue";
@@ -1102,7 +1102,8 @@ async function discard() {
   if (!store.current || discarding.value) return;
   discarding.value = true;
   try {
-    await discardConversationDraft(store.current.id);
+    await store.discardDraft(store.current.id);
+    allowLeave.value = true;
     confirmDiscard.value = false;
     await store.refresh();
     ui.toast("草稿已丢弃，对话回到进行中", "warn");

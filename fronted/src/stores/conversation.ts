@@ -3,6 +3,7 @@ import {
   commitConversation,
   createConversation,
   deleteConversation,
+  discardConversationDraft,
   draftConversation,
   editConversationMessage,
   fetchConversationMessages,
@@ -345,6 +346,11 @@ export const useConversationStore = defineStore("conversation", {
       if (this.current?.id === id) this.applyDetail(detail);
       await this.refresh();
       return detail;
+    },
+
+    async discardDraft(id: number | string) {
+      const detail = await discardConversationDraft(id);
+      if (String(this.current?.id) === String(id)) this.applyDetail(detail);
     },
 
     /** 保存草稿页的手动修改：只写回草稿本身（仍留在草稿中心），不生成任何资产 */

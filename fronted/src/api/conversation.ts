@@ -29,6 +29,7 @@ export interface ConversationPayload {
   ready?: boolean;
   readyBasis?: string;
   organizeSuggested?: boolean;
+  draftDeleted?: boolean;
   retrievalStatus?: "keyword_fallback" | "unavailable";
   diaryFollowUp?: { diaryId: number; title: string; evidence: string };
   diaryRevision?: { diaryId: number; title: string; evidence: string };

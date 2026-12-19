@@ -23,7 +23,7 @@
         <template v-for="message in threadEntries" :key="message.id">
           <ChatMessage v-if="'draftPreview' in message" :message="message">
             <template #body>
-              <div class="draft-bubble">
+              <div v-if="message.draftPreview" class="draft-bubble">
                 <span class="faint small">{{ message.saved ? "已保存的日记" : "草稿预览" }}</span>
                 <b>{{ message.draftPreview.title || "整理草稿" }}</b>
                 <p v-if="message.draftPreview.summary || message.draftPreview.content" class="choice-summary">
@@ -32,6 +32,9 @@
                 <RouterLink v-if="message.to" class="btn sm primary" :to="message.to">
                   {{ message.saved ? "打开日记" : "打开草稿" }}
                 </RouterLink>
+              </div>
+              <div v-else class="draft-bubble">
+                <span class="faint small">该草稿已被删除</span>
               </div>
             </template>
           </ChatMessage>
@@ -457,16 +460,21 @@ watch(() => store.current?.id, async (id, _, onCleanup) => {
 const threadEntries = computed(() => {
   const current = store.current;
   const draft = current?.draft;
-  if (!current || !draft) return messages.value;
+  const entries = messages.value.flatMap((message) => message.payload?.draftDeleted
+    ? [message, { id: `deleted-draft-${message.id}`, role: "ai" as const, text: "", draftPreview: null, saved: false, to: null }]
+    : [message]);
+  if (!current || !draft) return entries;
   const saved = current.status === "committed";
-  if (saved && !current.committedDiaryId) return messages.value;
+  if (saved && !current.committedDiaryId) return entries;
   const anchor = draft.previewAfterMessageId;
   const index = anchor == null
     ? messages.value.reduce((last, message, at) =>
         message.payload?.organizeSuggested || message.payload?.readyBasis === "EXPLICIT" ? at : last, -1)
     : messages.value.findIndex((message) => message.id === anchor);
   // 历史分页尚未加载锚点时，把卡片显示在已加载的消息之前。
-  const insertion = index >= 0 ? index + 1 : anchor == null ? messages.value.length : 0;
+  const insertion = index >= 0
+    ? entries.indexOf(messages.value[index]) + (messages.value[index].payload?.draftDeleted ? 2 : 1)
+    : anchor == null ? entries.length : 0;
   const preview = {
     id: `draft-${current.id}`,
     role: "ai" as const,
@@ -476,7 +484,7 @@ const threadEntries = computed(() => {
     saved,
     to: saved ? `/diaries/${current.committedDiaryId}` : `/diaries/draft/${current.id}`,
   };
-  return [...messages.value.slice(0, insertion), preview, ...messages.value.slice(insertion)];
+  return [...entries.slice(0, insertion), preview, ...entries.slice(insertion)];
 });
 
 const draftChoiceKey = computed(() => {
@@ -492,7 +500,7 @@ const canDraft = computed(() => {
   const latest = current.messages[current.messages.length - 1];
   if (current.draft?.previewAfterMessageId != null && latest?.id === current.draft.previewAfterMessageId) return false;
   return latest?.role === "assistant" && Boolean(latest.payload?.organizeSuggested
-    || (latest.payload?.ready && latest.payload.readyBasis === "EXPLICIT"));
+    || (latest.payload?.ready && ["EXPLICIT", "CONTEXTUAL"].includes(latest.payload.readyBasis ?? "")));
 });
 
 /** 按内容高度调整输入框，到 CSS 的 max-height 就停住，超出部分改为内部滚动 */
