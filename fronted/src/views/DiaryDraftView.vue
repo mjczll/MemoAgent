@@ -54,15 +54,6 @@
         </section>
 
         <!-- 经验提炼：完整宽度的 2×2 结构化编辑区（复盘草稿是 AI 回顾报告，不产经验卡，不显示） -->
-        <section v-if="draft.suggestedLesson && !draft.lesson?.trim() && autoExtract" class="editor-panel">
-          <div class="editor-toolbar"><b>待验证的经验候选</b></div>
-          <p>{{ draft.suggestedLesson }}</p>
-          <button class="btn sm" @click="adoptSuggestedLesson">保留为经验</button>
-        </section>
-        <label v-if="canKeepExperience" class="row small">
-          <input type="checkbox" v-model="keepExperience" /> 保留经验卡
-          <span v-if="draft.needsValidation || !draft.solution?.trim()" class="faint">待验证</span>
-        </label>
         <section v-if="showExperience" class="editor-panel">
           <div class="editor-toolbar">
             <b>经验提炼</b>
@@ -112,6 +103,9 @@
             </div>
             </div>
           </Transition>
+          <div v-if="expOpen" class="exp-actions">
+            <button type="button" class="kg-remove" aria-label="删除经验卡" @click="removeExperience">删除</button>
+          </div>
         </section>
 
         <!-- 知识关联：AI 提炼的新知识 + 召回的已有知识，确认环节已从对话流移到这里 -->
@@ -249,28 +243,25 @@
         <section v-if="draft.incident" class="panel side-panel">
           <div class="panel-head">
             <b>相关记录</b>
-            <span v-if="relatedSelectedCount" class="small faint">{{ relatedSelectedCount }} 已选</span>
+            <span v-if="related.length" class="small faint">{{ related.length }} 条</span>
             <span class="spacer" />
             <button type="button" class="link-btn sm" @click="pickOpen = true">添加</button>
-            <button type="button" class="link-btn sm" @click="setAllRelated(true)">全选</button>
-            <button type="button" class="link-btn sm" @click="setAllRelated(false)">清空</button>
+            <button type="button" class="link-btn sm" v-if="related.length" @click="clearRelated">清空</button>
           </div>
           <div class="related-list">
-            <label
+            <div
               v-for="item in related"
               :key="`${item.type}-${item.id}`"
               class="related-row"
               @mouseenter="showPreview(item)"
               @mouseleave="hidePreview(item)"
             >
-              <!-- 相关记录只保留日记（勾选 = 保存时建 diary_diary 关联）；经验/知识不在此面板出现 -->
-              <input v-model="selectedRelated[relationKey(item)]" type="checkbox" />
               <span
                 class="related-text"
                 tabindex="0"
                 @click.prevent="togglePreview(item)"
                 @focus="showPreview(item)"
-                @blur="hidePreview(item)"
+                @keydown.enter.prevent="togglePreview(item)"
               >
                 <span class="related-title">{{ item.title }}</span>
                 <span class="related-sub">
@@ -278,12 +269,8 @@
                 </span>
               </span>
               <span v-if="item.score != null" class="related-score">{{ item.score.toFixed(2) }}</span>
-              <button
-                type="button"
-                class="related-open"
-                :aria-label="`查看${relationLabel(item.type)}详情`"
-                @click.prevent="openRelated(item)"
-              >↗</button>
+              <button type="button" class="related-remove" :aria-label="'移除关联 ' + item.title"
+                @click.stop="removeRelated(item)">×</button>
               <!-- 快速预览：悬停/聚焦显形，向左侧主内容区展开，不遮当前行、不阻断编辑 -->
               <div
                 v-if="previewHit === item"
@@ -300,7 +287,7 @@
                 <p class="hit-pop-summary">{{ item.summary || item.excerpt || "暂无内容摘要" }}</p>
                 <button type="button" class="link-btn sm" @click.prevent="openRelated(item)">查看记录 →</button>
               </div>
-            </label>
+            </div>
             <p v-if="relatedLoading" class="small faint related-empty">正在查找相关日记…</p>
             <p v-else-if="!related.length" class="small faint related-empty">
               暂无相关日记。
@@ -390,25 +377,34 @@
         </div>
       </template>
     </ModalDialog>
-    <!-- 手动添加相关日记：召回有相似度门槛，弱相关日记由用户自行挂入，点击即添加并默认勾选 -->
+    <!-- 手动添加相关日记：召回有相似度门槛，弱相关日记由用户自行挂入，点击即添加 -->
     <ModalDialog v-model="pickOpen" title="添加相关日记" width="520px">
-      <input v-model="pickKeyword" class="input" placeholder="按标题或摘要搜索" style="width: 100%" />
-      <div class="pick-list">
-        <button
-          v-for="diary in pickableDiaries"
-          :key="diary.id"
-          type="button"
-          class="pick-row"
-          @click="addManualRelated(diary)"
-        >
-          <span class="pick-title">{{ diary.title }}</span>
-          <span class="pick-sub">{{ diary.date }}{{ diary.summary ? ` ${diary.summary}` : "" }}</span>
-        </button>
-        <p v-if="!pickableDiaries.length" class="small faint" style="margin: 4px 0 0">
-          {{ pickKeyword ? "没有匹配的日记。" : "没有可添加的日记。" }}
-        </p>
+      <div class="stack">
+        <label class="diary-picker-search">
+          <SvgIcon name="search" />
+          <input v-model="pickKeyword" type="search" placeholder="搜索日记标题或摘要" aria-label="搜索日记标题或摘要" />
+        </label>
+        <div v-if="pickableDiaries.length" class="pick-list diary-picker-list">
+          <button v-for="diary in pickableDiaries" :key="diary.id" type="button"
+            class="pick-row diary-picker-row" @click="addManualRelated(diary)">
+            <SvgIcon name="diary" />
+            <span class="pick-text">
+              <b class="pick-title">{{ diary.title }}</b>
+              <small class="pick-sub faint">{{ diary.date }}{{ diary.summary ? ` · ${diary.summary}` : "" }}</small>
+            </span>
+            <span class="faint" aria-hidden="true">＋</span>
+          </button>
+        </div>
+        <div v-else class="diary-picker-empty faint" role="status">
+          <SvgIcon :name="pickKeyword.trim() ? 'search' : 'diary'" :size="19" />
+          <span>{{ pickKeyword.trim() ? "没有匹配的日记" : "没有可添加的日记" }}</span>
+        </div>
       </div>
-      <p class="small faint" style="margin: 10px 0 0">点击即添加并默认勾选，保存时建立关联；已出现在相关记录里的日记不会重复出现。</p>
+      <template #foot>
+        <span class="small faint">保存日记时建立关联</span>
+        <span class="spacer" />
+        <button type="button" class="btn sm" @click="pickOpen = false">完成</button>
+      </template>
     </ModalDialog>
 
     <!-- 离开确认：有未保存修改时询问去向；保存回草稿后下次打开继续编辑（文案与写日记页弹窗同步） -->
@@ -428,6 +424,10 @@
     </ModalDialog>
   </div>
 </template>
+
+<script lang="ts">
+const draftOnReturn = new Map<string, string>();
+</script>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -490,25 +490,21 @@ const draft = computed(() => store.current?.draft ?? null);
 const autoExtract = computed(() => ui.profile.autoExtract);
 const canKeepExperience = computed(() => Boolean(draft.value?.incident && !draft.value.review
   && autoExtract.value && draft.value.problem?.trim() && draft.value.lesson?.trim()));
-const keepExperience = computed({
-  get: () => !draft.value?.diaryOnly,
-  set: (keep: boolean) => { if (draft.value) draft.value.diaryOnly = !keep; },
-});
-const showExperience = computed(() => canKeepExperience.value && keepExperience.value);
+const showExperience = computed(() => canKeepExperience.value && !draft.value?.diaryOnly);
 
-function adoptSuggestedLesson() {
+function removeExperience() {
   const target = draft.value;
-  if (!target?.suggestedLesson) return;
-  target.lesson = target.suggestedLesson;
-  target.diaryOnly = false;
-  target.needsValidation = true;
+  if (!target) return;
+  target.diaryOnly = true;
+  target.lesson = "";
+  target.suggestedLesson = "";
 }
 const saved = computed(() => store.current?.status === "committed");
 /** 相关记录由独立接口异步加载（语义召回要过 embedding 模型，不能挡详情首屏） */
 const relatedList = ref<RecallHit[]>([]);
 const relatedLoading = ref(false);
 /** 相关记录只保留日记：经验归属来源日记不可跨日记挂、知识经新经验卡间接关联（保存后去知识详情页维护） */
-const related = computed(() => relatedList.value.filter((item) => item.type === "diary"));
+const related = computed(() => relatedList.value.filter((item) => item.type === "diary" && selectedRelated.value[relationKey(item)] !== false));
 
 function relationKey(item: RecallHit) {
   return `${item.type}:${item.id}`;
@@ -519,9 +515,6 @@ function relationLabel(_type: RecallHit["type"]) {
   return "日记";
 }
 
-const relatedSelectedCount = computed(
-  () => related.value.filter((item) => selectedRelated.value[relationKey(item)]).length,
-);
 
 function editable(value: string) {
   return value === "待补充" ? "" : value;
@@ -534,6 +527,12 @@ function fieldValue(event: Event) {
 watch(
   draft,
   (value) => {
+    if (autoExtract.value && value?.incident && !value.review && value.problem?.trim()
+        && !value.lesson?.trim() && value.suggestedLesson?.trim()) {
+      value.lesson = value.suggestedLesson;
+      value.diaryOnly = false;
+      value.needsValidation = true;
+    }
     tags.value = value ? [...value.tags] : [];
     // 草稿替换（初次加载/重新整理）后重算自适应高度
     void nextTick(resizeAutosize);
@@ -548,7 +547,7 @@ watch(
     for (const item of items) {
       const key = relationKey(item);
       if (next[key] === undefined) {
-        // 相关记录只剩日记：默认全选
+        // 召回结果默认参与保存
         next[key] = true;
       }
     }
@@ -560,6 +559,7 @@ watch(
 // 成功反馈的延迟跳转定时器：组件卸载时清理，避免跳到已离开的上下文
 onBeforeUnmount(() => {
   window.clearTimeout(savedTimer);
+  window.clearTimeout(previewCloseTimer);
   window.removeEventListener("resize", resizeAutosize);
   document.removeEventListener("mousedown", onDocMouseDown);
 });
@@ -570,6 +570,8 @@ onMounted(async () => {
   store.current = null;  // 资产列表只在保存时做关联回填用，不该挡住草稿渲染：与 open 并行、失败不阻塞
   const hydratePromise = library.hydrate().catch(() => undefined);
   const id = String(route.params.id ?? "");
+  const cached = draftOnReturn.get(route.fullPath);
+  restoringFromRecord = Boolean(cached);
   try {
     await store.open(id);
   } catch (error) {
@@ -577,7 +579,22 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-  loadRelated(id);
+  if (cached && draft.value) {
+    const state = JSON.parse(cached) as ReturnType<typeof draftNavigationState>;
+    Object.assign(draft.value, state.draft);
+    relatedList.value = state.related;
+    selectedRelated.value = state.selectedRelated;
+    selectedKnowledge.value = state.selectedKnowledge;
+    await nextTick();
+    tags.value = state.tags;
+    domainText.value = state.domain;
+    knowledgeCandidates.value = state.knowledgeCandidates;
+    baseline.value = state.baseline;
+    draftOnReturn.delete(route.fullPath);
+  } else {
+    loadRelated(id);
+  }
+  restoringFromRecord = false;
   await hydratePromise;
 });
 
@@ -586,7 +603,13 @@ function loadRelated(id: string) {
   relatedLoading.value = true;
   fetchRelated(id)
     .then((hits) => {
-      relatedList.value = hits;
+      const manual = relatedList.value.filter((hit) => hit.via === "手动添加");
+      const manualKeys = new Set(manual.map(relationKey));
+      relatedList.value = [
+        ...hits.filter((hit) => !manualKeys.has(relationKey(hit))
+          && (hit.type !== "diary" || (hit.score ?? 0) >= 0.65)),
+        ...manual,
+      ];
     })
     .catch(() => undefined)
     .finally(() => {
@@ -654,16 +677,22 @@ watch(
   () => void nextTick(resizeAutosize),
 );
 
-/* ---------- 相关记录：悬停/聚焦预览 + 全选清空 ---------- */
+/* ---------- 相关记录：悬停/聚焦预览与移除 ---------- */
 
 const previewHit = ref<RecallHit | null>(null);
+let previewCloseTimer = 0;
 
 function showPreview(item: RecallHit) {
+  window.clearTimeout(previewCloseTimer);
   previewHit.value = item;
 }
 
 function hidePreview(item: RecallHit) {
-  if (previewHit.value === item) previewHit.value = null;
+  if (previewHit.value !== item) return;
+  window.clearTimeout(previewCloseTimer);
+  previewCloseTimer = window.setTimeout(() => {
+    if (previewHit.value === item) previewHit.value = null;
+  }, 180);
 }
 
 /** 触屏无 hover：点标题切换预览 */
@@ -671,12 +700,13 @@ function togglePreview(item: RecallHit) {
   previewHit.value = previewHit.value === item ? null : item;
 }
 
-function setAllRelated(value: boolean) {
-  const next = { ...selectedRelated.value };
-  for (const item of related.value) {
-    next[relationKey(item)] = value;
-  }
-  selectedRelated.value = next;
+function removeRelated(item: RecallHit) {
+  selectedRelated.value[relationKey(item)] = false;
+  if (previewHit.value === item) previewHit.value = null;
+}
+
+function clearRelated() {
+  related.value.forEach(removeRelated);
 }
 
 /* ---------- 相关记录手动添加：召回有相似度门槛，弱相关日记由用户自行挂入 ---------- */
@@ -695,7 +725,7 @@ const pickableDiaries = computed(() => {
   });
 });
 
-/** 添加到相关记录列表（默认勾选由 related 的 watch 补上），弹窗保持打开以便连续添加 */
+/** 添加到相关记录列表，弹窗保持打开以便连续添加 */
 function addManualRelated(diary: Diary) {
   const hit: RecallHit = {
     type: "diary",
@@ -707,6 +737,8 @@ function addManualRelated(diary: Diary) {
   };
   if (related.value.some((item) => Number(item.id) === hit.id)) return;
   // 手动添加不算「列表被替换」：跳过基线重算，保留用户此前的未保存修改标记
+  selectedRelated.value[relationKey(hit)] = true;
+  if (relatedList.value.some((item) => relationKey(item) === relationKey(hit))) return;
   manualRelatedAdd = true;
   relatedList.value = [...relatedList.value, hit];
   ui.toast(`已添加《${diary.title}》`);
@@ -715,6 +747,7 @@ function addManualRelated(diary: Diary) {
 /* ---------- 未保存修改检测：草稿对象或相关记录整体替换时重置基线 ---------- */
 
 const baseline = ref("");
+let restoringFromRecord = false;
 const dirty = computed(() => Boolean(draft.value) && baseline.value !== "" && takeSnapshot() !== baseline.value);
 
 function takeSnapshot() {
@@ -742,6 +775,7 @@ let manualRelatedAdd = false;
 watch(
   [draft, relatedList],
   () => {
+    if (restoringFromRecord) return;
     // nextTick：等 draft → tags 的联动 watch 先跑完，基线才是稳定态
     void nextTick(() => {
       if (manualRelatedAdd) {
@@ -794,8 +828,32 @@ function onTagBackspace() {
 
 /* ---------- 相关记录：hover 显形的详情入口 ---------- */
 
+let recordPreviewPath = "";
+
+function draftNavigationState() {
+  return {
+    draft: draft.value,
+    tags: tags.value,
+    domain: domainText.value,
+    related: relatedList.value,
+    selectedRelated: selectedRelated.value,
+    selectedKnowledge: selectedKnowledge.value,
+    knowledgeCandidates: knowledgeCandidates.value,
+    baseline: baseline.value,
+  };
+}
+
 function openRelated(item: RecallHit) {
-  if (item.type === "diary") router.push(`/diaries/${item.id}`);
+  if (item.type === "diary") {
+    const from = route.fullPath;
+    const path = `/diaries/${item.id}`;
+    draftOnReturn.set(from, JSON.stringify(draftNavigationState()));
+    recordPreviewPath = path;
+    void router.push(path).finally(() => {
+      recordPreviewPath = "";
+      if (route.fullPath === from) draftOnReturn.delete(from);
+    });
+  }
   else if (item.type === "experience") router.push(`/experiences/${item.id}`);
   else router.push(`/knowledge/${item.id}`);
 }
@@ -894,10 +952,7 @@ async function regenerate() {
 function buildDraftPayload() {
   const target = draft.value;
   if (!target) return null;
-  const relatedDiaryIds: number[] = [];
-  for (const item of related.value) {
-    if (selectedRelated.value[relationKey(item)]) relatedDiaryIds.push(item.id);
-  }
+  const relatedDiaryIds = related.value.map((item) => item.id);
   const knowledgeIds: number[] = [];
   if (showExperience.value) {
     for (const item of knowledgeRecalls.value) {
@@ -925,7 +980,7 @@ function buildDraftPayload() {
     problem: target.problem,
     cause: target.cause,
     solution: target.solution,
-    lesson: target.lesson,
+    lesson: autoExtract.value ? target.lesson : undefined,
     knowledgeIds,
     experienceIds: [],
     relatedDiaryIds,
@@ -982,7 +1037,7 @@ let pendingLeaveTo: string | null = null;
 
 onBeforeRouteLeave((to) => {
   // 提交成功后的 savedFlash 窗口期 dirty 仍为 true，靠放行标记跳过询问
-  if (allowLeave.value || !dirty.value || savedFlash.value) return true;
+  if (to.fullPath === recordPreviewPath || allowLeave.value || !dirty.value || savedFlash.value) return true;
   pendingLeaveTo = to.fullPath;
   confirmLeave.value = true;
   return false;
@@ -1287,6 +1342,16 @@ const statusText = computed(() => {
   transition: opacity 0.15s;
 }
 
+.exp-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 12px 10px;
+}
+
+.exp-actions .kg-remove {
+  position: static;
+}
+
 .kg-remove:hover {
   opacity: 0.75;
 }
@@ -1353,6 +1418,24 @@ const statusText = computed(() => {
 }
 
 /* 手动添加相关日记弹窗：搜索框 + 可滚动日记列表，行样式与相关记录同族 */
+.diary-picker-search {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+  border: 1px solid var(--line-2); border-radius: 8px; color: var(--ink-2);
+}
+.diary-picker-search:focus-within { border-color: var(--line-1); }
+.diary-picker-search input {
+  flex: 1; min-width: 0; padding: 2px; border: 0; outline: 0;
+  background: transparent; color: var(--ink); font: inherit;
+}
+.pick-list.diary-picker-list { border: 0; padding: 0; }
+.pick-row.diary-picker-row { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.diary-picker-row .pick-text { display: grid; flex: 1; min-width: 0; }
+.diary-picker-row :deep(svg) { flex: none; }
+.diary-picker-empty {
+  display: grid; justify-items: center; gap: 8px; padding: 22px 12px;
+  border-radius: 8px; background: var(--surface-2); font-size: 13px;
+}
+
 .pick-list {
   margin-top: 10px;
   max-height: 320px;
@@ -1694,7 +1777,7 @@ const statusText = computed(() => {
   font-weight: 500;
 }
 
-/* 相关记录：与日记详情页相关记录同构——浅底圆角块列表，整行可勾选 */
+/* 相关记录：与日记详情页相关记录同构——浅底圆角块列表 */
 .related-list {
   display: flex;
   flex-direction: column;
@@ -1724,48 +1807,21 @@ const statusText = computed(() => {
   border-radius: 3px;
 }
 
-/* 复选框：无彩色体系，替代浏览器默认蓝色 */
-.related-row input[type="checkbox"] {
-  appearance: none;
+.related-remove {
   flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  margin: 3px 0 0;
-  border: 1px solid var(--line-1);
-  border-radius: 4px;
+  padding: 0 2px;
+  border: 0;
   background: transparent;
+  color: var(--mute);
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
-  position: relative;
-  transition: background 0.14s, border-color 0.14s;
 }
 
-.related-row input[type="checkbox"]:hover:not(:disabled) {
-  /* 悬停克制提示：只加深边框，不整框填充 */
-  border-color: var(--ink);
+.related-remove:hover,
+.related-remove:focus-visible {
+  color: var(--ink);
 }
-
-.related-row input[type="checkbox"]:checked {
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-.related-row input[type="checkbox"]:checked::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 5px;
-  height: 9px;
-  border: solid var(--paper);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
-.related-row input[type="checkbox"]:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 .related-text {
   flex: 1;
   min-width: 0;
@@ -1847,6 +1903,13 @@ const statusText = computed(() => {
   box-shadow: var(--shadow-sm);
   text-align: left;
   cursor: default;
+}
+
+.hit-pop::before {
+  content: "";
+  position: absolute;
+  inset: 0 -11px 0 auto;
+  width: 11px;
 }
 
 .hit-pop-head {

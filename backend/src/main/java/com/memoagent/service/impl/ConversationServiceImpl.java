@@ -783,7 +783,17 @@ public class ConversationServiceImpl implements ConversationService {
             throw BusinessException.badRequest("还没有可以整理的内容");
         }
         List<String> storyLines = DraftSanitizer.storyLines(userLines);
-        String prompt = draftPrompt(storyLines);
+        StringBuilder context = new StringBuilder(draftPrompt(storyLines));
+        List<String> interviewReplies = history.stream()
+                .filter(message -> ASSISTANT.equals(message.getRole()) && Objects.equals(targetEventId, message.getEventId()))
+                .map(ConversationMessage::getText)
+                .filter(StringUtils::hasText)
+                .toList();
+        if (!interviewReplies.isEmpty()) {
+            context.append("\n同一事件的助手回复（按时间排序，仅用于理解纠偏语境，不是事实证据）：")
+                    .append(writeJson(interviewReplies));
+        }
+        String prompt = context.toString();
         DraftReply reply;
         try {
             reply = conversationModel.draft(prompt);
@@ -928,7 +938,8 @@ public class ConversationServiceImpl implements ConversationService {
         turn.payload().setReadyTargetEventId(evaluation.targetEventId());
         turn.payload().setReadyFailureReason(evaluation.reason());
         if (meaningful && !attribution.pending()) {
-            markOrganizeSuggestion(conversation, text, turn.payload(), outcome.interviewEnded());
+            markOrganizeSuggestion(conversation, text, turn.payload(), outcome.interviewEnded(),
+                    TurnSanitizer.INTERVIEW.equals(turn.kind()) ? turn.text() : null);
         }
         String publicText = TurnSanitizer.INTERVIEW.equals(turn.kind()) && meaningful && !attribution.pending()
                 ? com.memoagent.conversation.InterviewReplyPolicy.finish(turn.text(), evaluation.ready(), evaluation.reason(),
@@ -1058,7 +1069,8 @@ public class ConversationServiceImpl implements ConversationService {
                 payload.setReadyFailureReason("事件归属待确认");
             }
             if (!stopped && !failed && meaningful && !attribution.pending()) {
-                markOrganizeSuggestion(conversation, turn.userText, payload, turn.tools.interviewEnded());
+                markOrganizeSuggestion(conversation, turn.userText, payload, turn.tools.interviewEnded(),
+                        TurnSanitizer.INTERVIEW.equals(kind) ? text : null);
             }
             if (TurnSanitizer.INTERVIEW.equals(kind) && !stopped) {
                 if (!failed && meaningful && !attribution.pending()) {
@@ -1520,6 +1532,10 @@ public class ConversationServiceImpl implements ConversationService {
         }
         if (request.getLesson() != null) {
             draft.setLesson(request.getLesson().trim());
+            if (Boolean.TRUE.equals(request.getDiaryOnly()) && draft.getLesson().isEmpty()) {
+                draft.setSuggestedLesson("");
+                draft.setSuggestedLessonEvidence("");
+            }
         }
         if (request.getTags() != null) {
             draft.setTags(Texts.normalizeTags(request.getTags()));
@@ -1579,7 +1595,7 @@ public class ConversationServiceImpl implements ConversationService {
         appendDomainReuse(prompt);
         // 本地模型（gemma4）对超长系统提示里分散的准入规则依从性不稳：在用户这句话附近给一条简短的当轮提醒，
         // 只强调「满足准入必须调用 offerOrganize、不要追问结果；只讲现象/经过不要调用」，并明确不满足时不要调用。
-        prompt.append("[本轮提醒，不要复述给用户] 结合目标事件的全部用户原话：如果该事件已有具体问题（现象），并且用户明确说出了原因、实际做过的尝试、或明确收获中的任意一项，本轮直接调用 offerOrganize（basis 选 CAUSE/SOLUTION/LESSON，并摘两条用户原话证据），即使还不知道结果、验证或场景也不要追问；如果只是描述现象、经过，或者说不知道原因、没做过什么，就不要调用 offerOrganize，继续采访。\n");
+        prompt.append("[本轮提醒，不要复述给用户] 结合目标事件的全部用户原话：如果该事件已有具体问题（现象），并且用户明确说出了原因、实际做过的尝试、或明确收获中的任意一项，本轮直接调用 offerOrganize（basis 选 CAUSE/SOLUTION/LESSON，并摘两条用户原话证据），只在某个未知细节能推进理解时追问一次；如果只是描述现象、经过，或者说不知道原因、没做过什么，就不要调用 offerOrganize，继续采访。\n");
         return prompt.toString();
     }
 
@@ -2006,14 +2022,18 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload, Boolean modelEnded) {
+    private void markOrganizeSuggestion(Conversation conversation, String userText, MessagePayload payload, Boolean modelEnded, String interviewReply) {
         Long eventId = conversation.getCurrentEventId();
         boolean completedAttempt = payload.isReady() && OrganizeReady.BASIS_SOLUTION.equals(payload.getReadyBasis());
+        boolean exhaustedFollowUp = completedAttempt && !userText.matches("(?s).*[？?].*")
+                && StringUtils.hasText(interviewReply)
+                && (!com.memoagent.conversation.InterviewReplyPolicy.hasFollowUp(interviewReply)
+                    || com.memoagent.conversation.InterviewReplyPolicy.repeatsFollowUp(interviewReply, lastInterviewReply(conversation)));
         boolean closedWithNextStep = completedAttempt && !userText.matches("(?s).*[？?].*")
                 && userText.strip().matches("(?s).*(?:^|[。！!\\r\\n])\\s*(?:我)?下次(?:准备|打算|计划).+");
         if (eventId == null || COMMITTED.equals(conversation.getStatus()) || payload.getDiaryFollowUp() != null
                 || payload.getDiaryRevision() != null || OrganizeReady.declinesOrganize(userText)
-                || (!closedWithNextStep && !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded))) {
+                || (!exhaustedFollowUp && !closedWithNextStep && !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded))) {
             return;
         }
         boolean interviewed = false;

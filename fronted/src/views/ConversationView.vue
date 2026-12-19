@@ -474,7 +474,7 @@ const threadEntries = computed(() => {
     draftPreview: savedDiaryPreview.value?.id === String(current.committedDiaryId)
       ? { ...draft, ...savedDiaryPreview.value } : draft,
     saved,
-    to: saved ? `/diaries/${current.committedDiaryId}/edit` : `/diaries/draft/${current.id}`,
+    to: saved ? `/diaries/${current.committedDiaryId}` : `/diaries/draft/${current.id}`,
   };
   return [...messages.value.slice(0, insertion), preview, ...messages.value.slice(insertion)];
 });

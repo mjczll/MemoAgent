@@ -45,10 +45,7 @@ public final class DraftSanitizer {
             if (line == null || line.isBlank()) {
                 continue;
             }
-            if (InterviewReplyPolicy.naturalEnd(line)) {
-                continue;
-            }
-            String story = omitCommands(line.trim());
+            String story = omitCommands(InterviewReplyPolicy.stripClosingRemark(line));
             if (!story.isBlank()) {
                 lines.add(story);
             }
@@ -76,7 +73,10 @@ public final class DraftSanitizer {
         draft.setDate(LocalDate.now().toString());
         draft.setTitle(firstText(omitCommands(source.getTitle()), lines.isEmpty() ? "一次对话" : Texts.truncate(lines.get(0), 40)));
         draft.setDomain(source.getDomain() == null ? "" : Texts.truncate(omitCommands(source.getDomain()), 64));
-        draft.setTags(cleanTags(source.getTags(), reference));
+        draft.setTags(new ArrayList<>(cleanTags(source.getTags(), reference).stream()
+                .filter(tag -> lines.stream().anyMatch(line -> line.toLowerCase(java.util.Locale.ROOT)
+                        .contains(tag.toLowerCase(java.util.Locale.ROOT))))
+                .toList()));
         draft.setSummary(firstText(omitCommands(source.getSummary()), Texts.truncate(joined, 60)));
         // 正文事实来源（2026-12-16）：正文不能无条件采用模型生成文本。模型按叙述顺序给出
         // contentClaims[{text, evidence}]，后端逐条校验 evidence 是否来自目标事件用户原话片段；
@@ -84,9 +84,18 @@ public final class DraftSanitizer {
         // 安全回退为目标事件用户原话，绝不使用未经校验的模型正文。
         // 注意：子串校验只能证明「证据有出处」，不能证明声明语义被原话蕴含——语义蕴含由 DRAFT 提示词约束。
         List<ContentClaim> claims = verifiedClaims(source.getContentClaims(), lines);
-        draft.setContentClaims(claims);
-        String claimText = joinClaims(claims);
-        draft.setContent(firstText(claimText, joined));
+        if (!claims.isEmpty()) {
+            for (String line : lines) {
+                for (String clause : line.split("[。！；\\r\\n]")) {
+                    String plan = clause.strip().replaceFirst("^(?:也是|对|嗯)[，,]\\s*", "");
+                    if (plan.matches("(?:我)?(?:下次|回头|改天).{0,12}(?:试试|验证|确认|对照).+")
+                            && claims.stream().noneMatch(claim -> evidenceSupported(plan, List.of(claim.getEvidence()), MIN_CLAIM_EVIDENCE))) {
+                        claims.add(new ContentClaim(plan, plan));
+                    }
+                }
+            }
+        }
+
         // 四件套只取模型从用户原话里提炼的内容，缺失就是空串；不再按位置猜测字段。
         // 事实溯源：每个字段必须带字段级证据（evidence），证据是「目标事件某一条用户原话 / 片段」
         // 的连续片段（归一化后子串匹配，不跨消息、不跨事件、不来自助手）；验证不过的字段一律清空。
@@ -97,13 +106,16 @@ public final class DraftSanitizer {
         String[] solution = verified(source.getSolution(), source.getSolutionEvidence(), lines, MIN_EVIDENCE_CHARS);
         // 未来计划不算实际解决尝试（确定性兜底，FACT-004）：solution/证据只有准备/打算/计划类表述且无已执行标记时清空
         if (!solution[0].isBlank() && (looksLikeFuturePlan(solution[0], solution[1])
+                || isVerificationPlan(solution[0]) || isVerificationPlan(solution[1])
                 || genericInvestigation(solution[0]))) {
             solution = new String[]{"", ""};
         }
         String[] lesson = verified(source.getLesson(), source.getLessonEvidence(), lines, MIN_EVIDENCE_CHARS);
+        boolean planAsLesson = isVerificationPlan(lesson[0]) || isVerificationPlan(lesson[1]);
+        if (planAsLesson) lesson = new String[]{"", ""};
         // 用户明确总结的经验被模型漏抽时的确定性兜底（FACT-006）：原话是「以后遇到…应该/这类问题最好…」时，
         // 原样把该句作为 lesson + 证据（只引用用户自己的话，不补写任何内容）
-        if (lesson[0].isBlank()) {
+        if (lesson[0].isBlank() && !planAsLesson) {
             ExplicitLesson explicit = explicitLesson(lines);
             if (explicit != null) {
                 lesson = new String[]{omitCommands(explicit.lessonText()), explicit.evidence()};
@@ -120,8 +132,10 @@ public final class DraftSanitizer {
         if (draft.isIncident() && !problem[0].isBlank() && lesson[0].isBlank()) {
             String[] suggestion = verified(source.getSuggestedLesson(), source.getSuggestedLessonEvidence(),
                     lines, MIN_PROBLEM_EVIDENCE);
-            draft.setSuggestedLesson(suggestion[0]);
-            draft.setSuggestedLessonEvidence(suggestion[1]);
+            if (!(isVerificationPlan(suggestion[0]) || isVerificationPlan(suggestion[1]))) {
+                draft.setSuggestedLesson(suggestion[0]);
+                draft.setSuggestedLessonEvidence(suggestion[1]);
+            }
         }
 
         // 结果确定性（2026-12-16）：保留用户表达的不确定程度，不让「好像恢复」被升级为「彻底解决」。
@@ -137,6 +151,15 @@ public final class DraftSanitizer {
         String certainty = normalizeCertainty(source.getCauseCertainty());
         boolean causeFieldBlank = source.getCause() == null || source.getCause().isBlank();
         boolean causeKept = !draft.getCause().isBlank();
+        if (causeKept && lines.stream().anyMatch(line ->
+                line.matches(".*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*")
+                && evidenceSupported(draft.getCauseEvidence(), List.of(line), MIN_EVIDENCE_CHARS))) {
+            draft.setCause("");
+            draft.setCauseEvidence("");
+            certainty = "SUSPECTED";
+            certProvided = true;
+            causeKept = false;
+        }
         if (!causeKept) {
             if (certProvided && !CONFIRMED.equals(certainty)) {
                 draft.setCauseCertainty(certainty);
@@ -154,6 +177,34 @@ public final class DraftSanitizer {
         } else {
             draft.setCauseCertainty(CONFIRMED);
         }
+
+        if (!diaryOnlyRequested && !draft.getProblem().isBlank() && draft.getLesson().isBlank()
+                && !draft.getSolution().isBlank() && !result[1].isBlank()) {
+            for (String line : lines) {
+                if (evidenceSupported(solution[1], List.of(line), MIN_EVIDENCE_CHARS)
+                        && evidenceSupported(result[1], List.of(line), MIN_RESULT_EVIDENCE)) {
+                    draft.setIncident(true);
+                    draft.setDiaryOnly(false);
+                    String observed = line.replaceFirst("[。！？.!?]+$", "");
+                    draft.setLesson(draft.getCause().isBlank()
+                            ? observed + "。这次记录的是整套做法的结果，具体原因尚未确认。" : observed + "。");
+                    draft.setLessonEvidence(line);
+                    draft.setNeedsValidation(true);
+                    break;
+                }
+            }
+        }
+        for (int index = 0; index < claims.size(); index++) {
+            ContentClaim claim = claims.get(index);
+            if (draft.getCause().isBlank() && isEarlierHypothesis(claim.getEvidence(), lines)) {
+                String hypothesis = claim.getEvidence().strip().replaceFirst("[。！？.!?]+$", "");
+                claims.set(index, new ContentClaim("我当时的猜测是：“" + hypothesis + "。”"
+                        + (result[1].isBlank() ? "这个判断还需要验证。" : "这次只观察到了调整后的结果，还不能据此确定具体原因。"),
+                        claim.getEvidence()));
+            }
+        }
+        draft.setContentClaims(claims);
+        draft.setContent(firstText(joinClaims(claims), joined));
 
         // 用户明确总结出的经验句本身构成一条可记录的经历：只要 lesson 校验通过（或命中明确经验句式兜底），
         // 即使模型把 incident 判成 false（只有经验句、没有事件经过），也保留草稿而不是清空
@@ -179,6 +230,22 @@ public final class DraftSanitizer {
             draft.setResultEvidence("");
         }
         return draft;
+    }
+
+    private static boolean isVerificationPlan(String text) {
+        return text != null && text.strip().matches("(?s)(?:(?:也是|对|嗯)[，,]\\s*)?(?:我)?(?:下次|回头|改天).{0,16}(?:试试|验证|确认|对照).+");
+    }
+
+    private static boolean isEarlierHypothesis(String evidence, List<String> lines) {
+        boolean hypothesis = false;
+        for (String line : lines) {
+            if (hypothesis && isVerificationPlan(line)) return true;
+            if (line.matches("(?s).*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*")
+                    && evidenceSupported(evidence, List.of(line), MIN_CLAIM_EVIDENCE)) {
+                hypothesis = true;
+            }
+        }
+        return false;
     }
 
     /** 只有泛称“排查某问题”没有具体操作，不作为解决方案；具体检查日志/调整参数仍保留。 */
