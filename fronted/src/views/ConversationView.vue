@@ -24,7 +24,7 @@
           <ChatMessage v-if="'draftPreview' in message" :message="message">
             <template #body>
               <div v-if="message.draftPreview" class="draft-bubble">
-                <span class="faint small">{{ message.saved ? "已保存的日记" : "草稿预览" }}</span>
+                <span class="faint small">{{ message.saved ? "已保存的日记" : message.draftPreview.updatedPreview ? "草稿已更新" : "草稿预览" }}</span>
                 <b>{{ message.draftPreview.title || "整理草稿" }}</b>
                 <p v-if="message.draftPreview.summary || message.draftPreview.content" class="choice-summary">
                   {{ message.draftPreview.summary || message.draftPreview.content }}
@@ -34,7 +34,7 @@
                 </RouterLink>
               </div>
               <div v-else class="draft-bubble">
-                <span class="faint small">该草稿已被删除</span>
+                <span class="faint small">{{ message.historyLabel }}</span>
               </div>
             </template>
           </ChatMessage>
@@ -138,25 +138,19 @@
           @saved="finishRecordChange"
           @preview="rememberRevision"
         />
-        <section v-else-if="followUpOffer" class="composer-choice" aria-label="补充原日记">
-          <div class="choice-copy">
-            <b>要补充到《{{ followUpOffer.title }}》吗？</b>
-          </div>
-          <div class="choice-actions">
-            <button class="btn sm" :disabled="creatingFollowUp" @click="dismissFollowUp">继续聊</button>
-            <button class="btn sm primary" :disabled="creatingFollowUp" @click="confirmFollowUp">
-              {{ creatingFollowUp ? "生成中…" : "生成补充草稿" }}
-            </button>
-          </div>
-        </section>
+        <RecordChangeChoice v-else-if="followUpOffer && latestMessage"
+          :key="'follow-up-' + latestMessage.id"
+          :intent="{ operation: 'revise', diaryId: followUpOffer.diaryId, keyword: followUpOffer.title,
+            instruction: '根据以下用户补充更新原日记，只调整受影响的内容：' + followUpOffer.evidence }"
+          @cancel="dismissFollowUp" @saved="dismissFollowUp(); finishRecordChange($event)" />
         <section v-else-if="canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
             <div class="choice-copy">
-              <b>{{ drafting ? "正在整理草稿…" : store.current?.draft ? "要把补充内容整理进草稿吗？" : "要整理这次的内容吗？" }}</b>
-              <p v-if="!drafting">{{ store.current?.draft ? "会按最新对话重新生成，可能覆盖草稿中的手动修改。" : "可以继续聊，也可以先看看整理后的内容。" }}</p>
+              <b>{{ drafting ? "正在整理草稿…" : store.current?.draft?.manuallyEdited ? "是否覆盖该草稿？" : store.current?.draft ? "要把补充内容整理进草稿吗？" : "要整理这次的内容吗？" }}</b>
+              <p v-if="!drafting">{{ store.current?.draft ? "会根据最新对话补充原草稿，并修正相关内容。" : "可以继续聊，也可以先看看整理后的内容。" }}</p>
             </div>
             <div class="choice-actions" v-if="!drafting">
-              <button type="button" class="btn sm" @click="dismissDraftChoice">继续聊</button>
-              <button type="button" class="btn sm primary" @click="organize">{{ store.current?.draft ? "更新草稿" : "生成草稿" }}</button>
+              <button type="button" class="btn sm" @click="dismissDraftChoice">{{ store.current?.draft?.manuallyEdited ? "保留现有草稿" : "继续聊" }}</button>
+              <button type="button" class="btn sm primary" @click="organize">{{ store.current?.draft?.manuallyEdited ? "覆盖草稿" : store.current?.draft ? "更新草稿" : "生成草稿" }}</button>
             </div>
         </section>
         <div class="dock-composer">
@@ -259,7 +253,7 @@ import { getDiary } from "@/api/diary";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
 import DiaryReferencePicker from "@/components/chat/DiaryReferencePicker.vue";
 import DiaryFollowUpCard from "@/components/chat/DiaryFollowUpCard.vue";
-import { createDiaryFollowUp, listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
+import { listDiaryFollowUps, type DiaryFollowUp } from "@/api/diaryFollowUp";
 import MessageRail from "@/components/chat/MessageRail.vue";
 import SvgIcon from "@/components/base/SvgIcon.vue";
 import { useConversationStore } from "@/stores/conversation";
@@ -304,7 +298,6 @@ const revisionMessageId = ref(0);
 const workingRevision = ref<{ diaryId: number; fields: Record<string, string> } | null>(null);
 const savedDiaryPreview = ref<{ id: string; title: string; content: string; summary: string } | null>(null);
 const followUps = ref<DiaryFollowUp[]>([]);
-const creatingFollowUp = ref(false);
 const dismissedFollowUps = ref(new Set<number>());
 const scrollRef = ref<HTMLElement | null>(null);
 
@@ -423,20 +416,6 @@ function dismissFollowUp() {
   if (latestMessage.value) dismissedFollowUps.value.add(latestMessage.value.id);
 }
 
-async function confirmFollowUp() {
-  const message = latestMessage.value;
-  if (!message || !followUpOffer.value || creatingFollowUp.value) return;
-  creatingFollowUp.value = true;
-  try {
-    putFollowUp(await createDiaryFollowUp(message.id));
-    await nextTick();
-    if (store.current?.messages.some((item) => item.id === message.id)) scrollToBottom();
-  } catch (error) {
-    ui.toast(errorMessage(error, "生成补充草稿失败"), "error");
-  } finally {
-    creatingFollowUp.value = false;
-  }
-}
 
 watch(() => store.current?.id, async (id, _, onCleanup) => {
   let active = true;
@@ -460,8 +439,8 @@ watch(() => store.current?.id, async (id, _, onCleanup) => {
 const threadEntries = computed(() => {
   const current = store.current;
   const draft = current?.draft;
-  const entries = messages.value.flatMap((message) => message.payload?.draftDeleted
-    ? [message, { id: `deleted-draft-${message.id}`, role: "ai" as const, text: "", draftPreview: null, saved: false, to: null }]
+  const entries = messages.value.flatMap((message) => (message.payload?.draftDeleted || message.payload?.draftUpdated)
+    ? [message, { id: `deleted-draft-${message.id}`, role: "ai" as const, text: "", draftPreview: null, saved: false, to: null, historyLabel: message.payload?.draftDeleted ? "该草稿已被删除" : "该草稿已更新" }]
     : [message]);
   if (!current || !draft) return entries;
   const saved = current.status === "committed";
@@ -473,7 +452,7 @@ const threadEntries = computed(() => {
     : messages.value.findIndex((message) => message.id === anchor);
   // 历史分页尚未加载锚点时，把卡片显示在已加载的消息之前。
   const insertion = index >= 0
-    ? entries.indexOf(messages.value[index]) + (messages.value[index].payload?.draftDeleted ? 2 : 1)
+    ? entries.indexOf(messages.value[index]) + (messages.value[index].payload?.draftDeleted || messages.value[index].payload?.draftUpdated ? 2 : 1)
     : anchor == null ? entries.length : 0;
   const preview = {
     id: `draft-${current.id}`,
@@ -482,6 +461,7 @@ const threadEntries = computed(() => {
     draftPreview: savedDiaryPreview.value?.id === String(current.committedDiaryId)
       ? { ...draft, ...savedDiaryPreview.value } : draft,
     saved,
+    historyLabel: "",
     to: saved ? `/diaries/${current.committedDiaryId}` : `/diaries/draft/${current.id}`,
   };
   return [...entries.slice(0, insertion), preview, ...entries.slice(insertion)];
@@ -806,7 +786,7 @@ async function organize() {
   if (!current || !canDraft.value || store.sending || drafting.value) return;
   drafting.value = true;
   try {
-    await store.draft();
+    await store.draft(Boolean(current.draft));
   } catch (error) {
     ui.toast(errorMessage(error, "整理失败"), "error");
   } finally {

@@ -9,6 +9,8 @@ import java.util.List;
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class StoredDraft {
+    private boolean manuallyEdited;
+    private boolean updatedPreview;
 
     private boolean incident;
 

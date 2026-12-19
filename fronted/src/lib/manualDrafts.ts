@@ -49,6 +49,11 @@ export function saveManualDraft(
   payload: Record<string, string | number>,
 ): ManualDraft {
   const drafts = read();
+  if (type === "diary" && payload.diaryId != null && String(payload.diaryId).trim()) {
+    const existing = drafts.find(item => item.type === "diary"
+      && String(item.payload.diaryId) === String(payload.diaryId));
+    if (existing) return updateManualDraft(existing.id, type, title, payload);
+  }
   const draft: ManualDraft = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     type,

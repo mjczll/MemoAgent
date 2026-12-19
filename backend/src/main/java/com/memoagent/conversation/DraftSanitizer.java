@@ -62,6 +62,51 @@ public final class DraftSanitizer {
         return lines;
     }
 
+    /** 保留原正文，只修订仍可定位的原声明，并追加有本轮证据的新内容。 */
+    public static void amend(StoredDraft previous, StoredDraft updated, List<String> additions) {
+        String content = previous.getContent() == null ? "" : previous.getContent();
+        List<ContentClaim> kept = new ArrayList<>(previous.getContentClaims());
+        for (ContentClaim claim : updated.getContentClaims()) {
+            if (evidenceSupported(claim.getEvidence(), additions, MIN_CLAIM_EVIDENCE)) {
+                if (!normalizeEvidence(content).contains(normalizeEvidence(claim.getText()))) {
+                    content = content.stripTrailing() + "\n\n" + claim.getText();
+                    kept.add(claim);
+                }
+            } else if (claim.getText().contains("当时的猜测")) {
+                for (int index = 0; index < kept.size(); index++) {
+                    ContentClaim old = kept.get(index);
+                    if (normalizeEvidence(old.getEvidence()).equals(normalizeEvidence(claim.getEvidence()))
+                            && !old.getText().isBlank() && content.contains(old.getText())) {
+                        content = content.replace(old.getText(), claim.getText());
+                        kept.set(index, claim);
+                        break;
+                    }
+                }
+            }
+        }
+        for (String line : additions) {
+            if (normalizeEvidence(content).contains(normalizeEvidence(line))
+                    || updated.getContentClaims().stream().anyMatch(claim ->
+                            evidenceSupported(claim.getEvidence(), List.of(line), MIN_CLAIM_EVIDENCE))) continue;
+            content = content.stripTrailing() + "\n\n" + line;
+        }
+        updated.setContent(content.strip());
+        updated.setContentClaims(kept);
+        updated.setTitle(previous.getTitle());
+        updated.setDate(previous.getDate());
+        updated.setTags(previous.getTags());
+        updated.setDomain(previous.getDomain());
+        updated.setDiaryOnly(previous.isDiaryOnly());
+        updated.setManuallyEdited(previous.isManuallyEdited());
+        if (additions.isEmpty()) {
+            updated.setSummary(previous.getSummary());
+            updated.setProblem(previous.getProblem());
+            updated.setCause(previous.getCause());
+            updated.setSolution(previous.getSolution());
+            updated.setLesson(previous.getLesson());
+        }
+    }
+
     public static boolean diaryOnlyRequested(String text) {
         return text != null && !OrganizeReady.declinesOrganize(text)
                 && (text.contains("只记日记") || text.contains("只写日记") || text.contains("整理成日记"));

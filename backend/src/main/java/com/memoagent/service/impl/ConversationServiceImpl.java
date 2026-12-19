@@ -769,7 +769,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    public ConversationDetailVO draft(Long id) {
+    public ConversationDetailVO draft(Long id, boolean amend) {
         // 唯一的写操作是末尾 touch 那一次 UPDATE，自带原子性；
         // 草稿模型要跑几十秒，不值得为它挂一个事务
         Conversation conversation = requireOpen(id);
@@ -835,9 +835,39 @@ public class ConversationServiceImpl implements ConversationService {
                 || !StringUtils.hasText(draft.getSolution()) || storyLines.isEmpty()
                 ? List.<StoredKnowledgeCandidate>of()
                 : KnowledgeCandidateSanitizer.sanitize(knowledgeCandidates(prompt), storyLines));
+        StoredDraft previous = readDraft(conversation.getDraftJson());
+        if (amend && previous != null) {
+            if (!Objects.equals(previous.getEventId(), targetEventId) || previous.getPreviewAfterMessageId() == null) {
+                throw BusinessException.badRequest("这份草稿的来源已变化，请打开草稿后重新整理");
+            }
+            long anchor = previous.getPreviewAfterMessageId();
+            List<ConversationMessage> newer = history.stream().filter(message -> message.getId() > anchor).toList();
+            List<ConversationMessageSegment> newerSegments = segments.stream()
+                    .filter(segment -> segment.getMessageId() != null && segment.getMessageId() > anchor
+                            && !requestIds.contains(segment.getMessageId())).toList();
+            List<String> additions = segments.isEmpty() || !newerSegments.isEmpty()
+                    ? EventAttribution.eventSegmentLines(newer, newerSegments, targetEventId) : List.of();
+            additions = DraftSanitizer.storyLines(additions);
+            DraftSanitizer.amend(previous, draft, additions);
+        }
+        draft.setUpdatedPreview(previous != null || history.stream()
+                .anyMatch(message -> readPayload(message.getPayloadJson()).isDraftDeleted()));
         conversation.setDraftJson(writeJson(draft));
         conversation.setStatus(DRAFTED);
         touch(conversation);
+        if (previous != null && previous.getPreviewAfterMessageId() != null
+                && !Objects.equals(previous.getPreviewAfterMessageId(), draft.getPreviewAfterMessageId())) {
+            for (ConversationMessage message : history) {
+                if (!Objects.equals(previous.getPreviewAfterMessageId(), message.getId())) continue;
+                MessagePayload payload = readPayload(message.getPayloadJson());
+                payload.setDraftUpdated(true);
+                ConversationMessage patch = new ConversationMessage();
+                patch.setId(message.getId());
+                patch.setPayloadJson(writeJson(payload));
+                messageMapper.updateById(patch);
+                break;
+            }
+        }
         todoStreamService.notifyAfterCommit();
         return detail(conversation);
     }
@@ -887,6 +917,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (draft == null) {
             throw BusinessException.badRequest("这次对话没有可保存的草稿");
         }
+        draft.setManuallyEdited(true);
         applyEdits(draft, request);
         if (request != null && request.getKnowledgeDrafts() != null) {
             List<StoredKnowledgeCandidate> candidates = new ArrayList<>();

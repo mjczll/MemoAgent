@@ -30,6 +30,7 @@ export interface ConversationPayload {
   readyBasis?: string;
   organizeSuggested?: boolean;
   draftDeleted?: boolean;
+  draftUpdated?: boolean;
   retrievalStatus?: "keyword_fallback" | "unavailable";
   diaryFollowUp?: { diaryId: number; title: string; evidence: string };
   diaryRevision?: { diaryId: number; title: string; evidence: string };
@@ -52,6 +53,8 @@ export interface ConversationMessage {
 
 export interface ConversationDraft {
   previewAfterMessageId?: number | null;
+  updatedPreview?: boolean;
+  manuallyEdited?: boolean;
   diaryOnly?: boolean;
   experienceEligible?: boolean;
   incident: boolean;
@@ -423,8 +426,8 @@ export function sendConversationMessage(id: number | string, text: string): Prom
   });
 }
 
-export function draftConversation(id: number | string): Promise<ConversationDetail> {
-  return request<ConversationDetail>(`/api/conversations/${id}/draft`, { method: "POST" });
+export function draftConversation(id: number | string, amend = false): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/api/conversations/${id}/draft?amend=${amend}`, { method: "POST" });
 }
 
 /** 对话分支：从某条历史消息分叉出新对话（该消息及之前的内容被复制，原对话不动） */

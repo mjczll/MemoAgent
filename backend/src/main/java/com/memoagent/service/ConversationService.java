@@ -79,7 +79,8 @@ public interface ConversationService {
     /** 丢弃当前草稿：清空 draftJson、状态回到进行中，对话本身与消息保留 */
     ConversationDetailVO discardDraft(Long id);
 
-    ConversationDetailVO draft(Long id);
+    default ConversationDetailVO draft(Long id) { return draft(id, false); }
+    ConversationDetailVO draft(Long id, boolean amend);
 
     /**
      * 保存草稿修改：把草稿页的手动编辑（标题/正文/标签/经验四件套/知识候选）写回 draft_json，

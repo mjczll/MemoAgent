@@ -339,10 +339,10 @@ export const useConversationStore = defineStore("conversation", {
       return null;
     },
 
-    async draft() {
+    async draft(amend = false) {
       if (!this.current) return null;
       const id = this.current.id;
-      const detail = await draftConversation(id);
+      const detail = await draftConversation(id, amend);
       if (this.current?.id === id) this.applyDetail(detail);
       await this.refresh();
       return detail;

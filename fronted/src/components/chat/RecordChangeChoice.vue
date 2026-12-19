@@ -2,10 +2,10 @@
   <section class="record-choice" aria-label="确认记录变更">
     <template v-if="!allowed">
       <div class="record-question">
-        <div><b>{{ intent.diaryId ? `要生成《${intent.keyword}》的修订草稿吗？` : `要先查看${operationLabel}预览吗？` }}</b><p>保存前可以检查内容。</p></div>
+        <div><b>{{ revisionDraft ? "是否覆盖该草稿？" : intent.diaryId ? `要生成《${intent.keyword}》的修订草稿吗？` : `要先查看${operationLabel}预览吗？` }}</b><p>{{ revisionDraft ? "将以现有草稿为底稿生成修订预览。" : "保存前可以检查内容。" }}</p></div>
         <div class="record-actions">
           <button type="button" class="btn sm" @click="emit('cancel')">取消</button>
-          <button type="button" class="btn sm primary" @click="allow">{{ intent.diaryId ? "生成修订草稿" : "选择记录" }}</button>
+          <button type="button" class="btn sm primary" @click="allow">{{ revisionDraft ? "确认更新草稿" : intent.diaryId ? "生成修订草稿" : "选择记录" }}</button>
         </div>
       </div>
     </template>
@@ -79,12 +79,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import ModalDialog from "@/components/base/ModalDialog.vue";
 import { errorMessage, request } from "@/api/http";
 import { getDiary, updateDiary } from "@/api/diary";
 import { getExperience, updateExperience } from "@/api/experience";
 import { getKnowledge, updateKnowledge } from "@/api/knowledge";
+import { getManualDraft, listManualDrafts, removeManualDraft, saveManualDraft, updateManualDraft } from "@/lib/manualDrafts";
 import { keywordSearch, type SearchHit } from "@/api/search";
 import { previewRecordChange, type RecordChangeIntent } from "@/api/recordChange";
 import type { Diary, Experience, Knowledge } from "@/types";
@@ -112,6 +113,10 @@ const refinement = ref("");
 const hits = ref<SearchHit[]>([]);
 const target = ref<SearchHit | null>(null);
 const snapshot = ref<RecordSnapshot | null>(null);
+const revisionDraft = computed(() => props.intent.diaryId ? listManualDrafts().find(item =>
+  item.type === "diary" && String(item.payload.diaryId) === String(props.intent.diaryId)) : undefined);
+let generatedDraftId: string | undefined;
+let generatedDraftVersion: string | undefined;
 const original = computed(() => snapshot.value ? textFields(snapshot.value) : {});
 const after = ref<Record<string, string>>({});
 const fields = computed(() => Object.keys(original.value));
@@ -133,9 +138,6 @@ function allow() {
   } else if (query.value.trim()) void find();
 }
 
-onMounted(() => {
-  if (props.intent.diaryId && props.intent.workingCopy) allow();
-});
 function select(hit: SearchHit) {
   target.value = hit;
   snapshot.value = null;
@@ -185,8 +187,25 @@ async function prepare() {
     const current = await load(hit);
     const before = textFields(current);
     if (props.intent.operation !== "delete") {
-      const proposed = await previewRecordChange(hit.kind, hit.id, props.intent.operation, instruction.value.trim(), props.intent.workingCopy);
-      after.value = Object.fromEntries(Object.entries(before).map(([key, value]) => [key, proposed[key] ?? value]));
+      const existing = revisionDraft.value;
+      const working = existing
+        ? Object.fromEntries(Object.entries(before).map(([key, value]) => [key, String(existing.payload[key] ?? value)]))
+        : props.intent.workingCopy;
+      const proposed = await previewRecordChange(hit.kind, hit.id, props.intent.operation, instruction.value.trim(), working);
+      after.value = Object.fromEntries(Object.entries(before).map(([key, value]) => [key, proposed[key] ?? working?.[key] ?? value]));
+      if (current.kind === "diary" && props.intent.diaryId) {
+        const { id, date, tags, title } = current.item;
+        const payload = { diaryId: String(id), date, tags: tags.join(","), ...existing?.payload, ...after.value };
+        const latest = listManualDrafts().find(item => item.type === "diary" && String(item.payload.diaryId) === String(id));
+        if (latest?.savedAt !== existing?.savedAt || latest?.id !== existing?.id) {
+          throw new Error("草稿已有新的修改，请重新确认。");
+        }
+        const generated = existing
+          ? updateManualDraft(existing.id, "diary", after.value.title ?? title, payload)
+          : saveManualDraft("diary", after.value.title ?? title, payload);
+        generatedDraftId = generated.id;
+        generatedDraftVersion = generated.savedAt;
+      }
       emit("preview", after.value);
     }
     snapshot.value = current;
@@ -217,7 +236,15 @@ async function apply() {
       }
     } else if (current.kind === "diary") {
       const { title, date, tags, id } = current.item;
-      await updateDiary(id, { title: after.value.title ?? title, date, tags, content: after.value.content ?? "", summary: after.value.summary });
+      const generated = generatedDraftId ? getManualDraft(generatedDraftId) : undefined;
+      if (generatedDraftId && generated?.savedAt !== generatedDraftVersion) {
+        error.value = "草稿已有新的修改，请从草稿中心打开最新版本。";
+        return;
+      }
+      await updateDiary(id, { title: after.value.title ?? title, date: String(generated?.payload.date ?? date),
+        tags: generated ? String(generated.payload.tags ?? "").split(",").map(tag => tag.trim()).filter(Boolean) : tags,
+        content: after.value.content ?? "", summary: after.value.summary });
+      if (generatedDraftId) removeManualDraft(generatedDraftId);
       await library.refreshDiaries();
     } else if (current.kind === "knowledge") {
       const { title, category, domain, tags, mastery, id } = current.item;

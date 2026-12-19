@@ -151,8 +151,8 @@ public class ConversationController {
     }
 
     @PostMapping("/{id}/draft")
-    public Result<ConversationDetailVO> draft(@PathVariable Long id) {
-        return Result.ok(conversationService.draft(id));
+    public Result<ConversationDetailVO> draft(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean amend) {
+        return Result.ok(conversationService.draft(id, amend));
     }
 
     /** 保存草稿修改：只写回草稿内容本身，不生成日记/知识，状态保持待确认 */
