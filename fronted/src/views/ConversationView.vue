@@ -148,12 +148,12 @@
         </section>
         <section v-else-if="canDraft || drafting" class="composer-choice" aria-label="整理记录" aria-live="polite">
             <div class="choice-copy">
-              <b>{{ drafting ? "正在整理草稿…" : "要整理这次的内容吗？" }}</b>
-              <p v-if="!drafting">可以继续聊，也可以先看看整理后的内容。</p>
+              <b>{{ drafting ? "正在整理草稿…" : store.current?.draft ? "要把补充内容整理进草稿吗？" : "要整理这次的内容吗？" }}</b>
+              <p v-if="!drafting">{{ store.current?.draft ? "会按最新对话重新生成，可能覆盖草稿中的手动修改。" : "可以继续聊，也可以先看看整理后的内容。" }}</p>
             </div>
             <div class="choice-actions" v-if="!drafting">
               <button type="button" class="btn sm" @click="dismissDraftChoice">继续聊</button>
-              <button type="button" class="btn sm primary" @click="organize">生成草稿</button>
+              <button type="button" class="btn sm primary" @click="organize">{{ store.current?.draft ? "更新草稿" : "生成草稿" }}</button>
             </div>
         </section>
         <div class="dock-composer">
@@ -487,9 +487,10 @@ const draftChoiceKey = computed(() => {
 const dismissedChoice = ref("");
 const canDraft = computed(() => {
   const current = store.current;
-  if (!current || current.draft || current.status === "committed" || store.sending
+  if (!current || current.status === "committed" || store.sending
     || dismissedChoice.value === draftChoiceKey.value || dismissedDraftChoices.has(draftChoiceKey.value)) return false;
   const latest = current.messages[current.messages.length - 1];
+  if (current.draft?.previewAfterMessageId != null && latest?.id === current.draft.previewAfterMessageId) return false;
   return latest?.role === "assistant" && Boolean(latest.payload?.organizeSuggested
     || (latest.payload?.ready && latest.payload.readyBasis === "EXPLICIT"));
 });
@@ -794,7 +795,7 @@ function dismissDraftChoice() {
 
 async function organize() {
   const current = store.current;
-  if (!current || current.draft || store.sending || drafting.value) return;
+  if (!current || !canDraft.value || store.sending || drafting.value) return;
   drafting.value = true;
   try {
     await store.draft();

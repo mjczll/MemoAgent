@@ -559,9 +559,6 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 一轮问答的流式执行：召回、拼提示词、调模型、收尾落库。新发、重生成、改后重发共用。 */
     private SseEmitter runTurn(Conversation conversation, String text, Long userMessageId) {
-        if (DRAFTED.equals(conversation.getStatus())) {
-            conversation.setStatus(ACTIVE);
-        }
         touch(conversation);
         List<String> keywords = ConversationRecall.keywords(text);
         MessagePayload retrieval = new MessagePayload();
@@ -949,9 +946,6 @@ public class ConversationServiceImpl implements ConversationService {
         insertMessage(conversation.getId(), ASSISTANT, turn.kind(),
                 attribution.pending() ? "这句话涉及的事件还没有确认，请说明要记录哪一件事，并补充这件事的具体经过。" : publicText,
                 turn.payload(), turn.payload().isOrganizeSuggested() ? conversation.getCurrentEventId() : attribution.eventId(), attribution.role());
-        if (DRAFTED.equals(conversation.getStatus())) {
-            conversation.setStatus(ACTIVE);
-        }
         touch(conversation);
         offerTitle(conversation);
         return detail(conversation);
@@ -2001,7 +1995,7 @@ public class ConversationServiceImpl implements ConversationService {
                 || com.memoagent.conversation.InterviewReplyPolicy.closing(userText)
                 || !"模型没有声明整理准入".equals(initial.reason())) return initial;
         List<String> material = DraftSanitizer.storyLines(materialOfEvent(conversation.getId(), conversation.getCurrentEventId()));
-        boolean clue = material.stream().anyMatch(line -> line.matches("(?s).*(?:因为|原因是|导致|收获|以后遇到|我发现|不能只|还要|我试|我改|我把|调整|重启|解决).*"));
+        boolean clue = OrganizeReady.hasAttemptOutcome(material) || material.stream().anyMatch(line -> line.matches("(?s).*(?:因为|原因是|导致|收获|以后遇到|我发现|不能只|还要|我试|我改|我把|调整|重启|解决).*"));
         if (!clue) return initial;
         try {
             String reviewPrompt = "本轮事件归属已经完成，只复核整理准入。只返回 TURN JSON，不重做 eventAction/segments，不查旧资产。"
@@ -2028,6 +2022,7 @@ public class ConversationServiceImpl implements ConversationService {
         boolean exhaustedFollowUp = completedAttempt && !userText.matches("(?s).*[？?].*")
                 && StringUtils.hasText(interviewReply)
                 && (!com.memoagent.conversation.InterviewReplyPolicy.hasFollowUp(interviewReply)
+                    || com.memoagent.conversation.InterviewReplyPolicy.asksOnlyAboutSeparatingEffects(interviewReply)
                     || com.memoagent.conversation.InterviewReplyPolicy.repeatsFollowUp(interviewReply, lastInterviewReply(conversation)));
         boolean closedWithNextStep = completedAttempt && !userText.matches("(?s).*[？?].*")
                 && userText.strip().matches("(?s).*(?:^|[。！!\\r\\n])\\s*(?:我)?下次(?:准备|打算|计划).+");
@@ -2036,13 +2031,29 @@ public class ConversationServiceImpl implements ConversationService {
                 || (!exhaustedFollowUp && !closedWithNextStep && !com.memoagent.conversation.InterviewReplyPolicy.interviewEnded(userText, modelEnded))) {
             return;
         }
-        boolean interviewed = false;
-        for (ConversationMessage message : messages(conversation.getId())) {
+        List<ConversationMessage> history = messages(conversation.getId());
+        StoredDraft existing = readDraft(conversation.getDraftJson());
+        Long anchor = existing == null ? null : existing.getPreviewAfterMessageId();
+        if (existing != null) {
+            if (anchor == null || !Objects.equals(eventId, existing.getEventId())) return;
+            List<ConversationMessageSegment> segments = eventStore.segments(conversation.getId());
+            List<ConversationMessage> newer = history.stream().filter(message -> message.getId() > anchor).toList();
+            List<ConversationMessageSegment> newerSegments = segments.stream()
+                    .filter(segment -> segment.getMessageId() != null && segment.getMessageId() > anchor)
+                    .toList();
+            List<String> additions = segments.isEmpty() || !newerSegments.isEmpty()
+                    ? EventAttribution.eventSegmentLines(newer, newerSegments, eventId) : List.of();
+            List<String> previousMaterial = DraftSanitizer.storyLines(EventAttribution.eventSegmentLines(history, segments, eventId));
+            if (DraftSanitizer.storyLines(additions).isEmpty() || previousMaterial.isEmpty()) return;
+        }
+        boolean interviewed = existing != null;
+        for (ConversationMessage message : history) {
             if (!ASSISTANT.equals(message.getRole()) || !Objects.equals(eventId, message.getEventId())) {
                 continue;
             }
             MessagePayload previous = readPayload(message.getPayloadJson());
-            if (previous.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(previous.getReadyBasis())) {
+            if ((anchor == null || message.getId() > anchor)
+                    && (previous.isOrganizeSuggested() || OrganizeReady.BASIS_EXPLICIT.equals(previous.getReadyBasis()))) {
                 return;
             }
             interviewed |= TurnSanitizer.INTERVIEW.equals(message.getKind());
@@ -2132,7 +2143,7 @@ public class ConversationServiceImpl implements ConversationService {
         ConversationDetailVO vo = new ConversationDetailVO();
         vo.setId(conversation.getId());
         vo.setTitle(conversation.getTitle());
-        vo.setStatus(conversation.getStatus());
+        vo.setStatus(visibleStatus(conversation));
         StoredDraft storedDraft = readDraft(conversation.getDraftJson());
         vo.setDraft(storedDraft);
         vo.setCommittedDiaryId(conversation.getCommittedDiaryId());
@@ -2171,11 +2182,16 @@ public class ConversationServiceImpl implements ConversationService {
         ConversationListItemVO vo = new ConversationListItemVO();
         vo.setId(conversation.getId());
         vo.setTitle(conversation.getTitle());
-        vo.setStatus(conversation.getStatus());
+        vo.setStatus(visibleStatus(conversation));
         vo.setPinned(Boolean.TRUE.equals(conversation.getPinned()));
         vo.setBranchParentId(conversation.getBranchParentId());
         vo.setUpdatedAt(conversation.getUpdatedAt());
         return vo;
+    }
+
+    private String visibleStatus(Conversation conversation) {
+        return ACTIVE.equals(conversation.getStatus()) && StringUtils.hasText(conversation.getDraftJson())
+                ? DRAFTED : conversation.getStatus();
     }
 
     private ConversationMessageVO toMessage(ConversationMessage message) {

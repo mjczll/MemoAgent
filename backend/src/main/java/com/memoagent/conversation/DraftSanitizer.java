@@ -72,7 +72,7 @@ public final class DraftSanitizer {
         draft.setIncident((diaryOnlyRequested || source.isIncident()) && !lines.isEmpty());
         draft.setDate(LocalDate.now().toString());
         draft.setTitle(firstText(omitCommands(source.getTitle()), lines.isEmpty() ? "一次对话" : Texts.truncate(lines.get(0), 40)));
-        draft.setDomain(source.getDomain() == null ? "" : Texts.truncate(omitCommands(source.getDomain()), 64));
+        draft.setDomain(groundedDomain(source.getDomain(), lines));
         draft.setTags(new ArrayList<>(cleanTags(source.getTags(), reference).stream()
                 .filter(tag -> lines.stream().anyMatch(line -> line.toLowerCase(java.util.Locale.ROOT)
                         .contains(tag.toLowerCase(java.util.Locale.ROOT))))
@@ -88,7 +88,7 @@ public final class DraftSanitizer {
             for (String line : lines) {
                 for (String clause : line.split("[。！；\\r\\n]")) {
                     String plan = clause.strip().replaceFirst("^(?:也是|对|嗯)[，,]\\s*", "");
-                    if (plan.matches("(?:我)?(?:下次|回头|改天).{0,12}(?:试试|验证|确认|对照).+")
+                    if (isVerificationPlan(plan)
                             && claims.stream().noneMatch(claim -> evidenceSupported(plan, List.of(claim.getEvidence()), MIN_CLAIM_EVIDENCE))) {
                         claims.add(new ContentClaim(plan, plan));
                     }
@@ -112,12 +112,14 @@ public final class DraftSanitizer {
         }
         String[] lesson = verified(source.getLesson(), source.getLessonEvidence(), lines, MIN_EVIDENCE_CHARS);
         boolean planAsLesson = isVerificationPlan(lesson[0]) || isVerificationPlan(lesson[1]);
-        if (planAsLesson) lesson = new String[]{"", ""};
+        if (planAsLesson || isEarlierHypothesis(lesson[1], lines)) lesson = new String[]{"", ""};
         // 用户明确总结的经验被模型漏抽时的确定性兜底（FACT-006）：原话是「以后遇到…应该/这类问题最好…」时，
         // 原样把该句作为 lesson + 证据（只引用用户自己的话，不补写任何内容）
         if (lesson[0].isBlank() && !planAsLesson) {
-            ExplicitLesson explicit = explicitLesson(lines);
-            if (explicit != null) {
+            ExplicitLesson explicit = explicitLesson(lines.stream()
+                    .filter(line -> !isEarlierHypothesis(line, lines))
+                    .toList());
+            if (explicit != null && !isEarlierHypothesis(explicit.evidence(), lines)) {
                 lesson = new String[]{omitCommands(explicit.lessonText()), explicit.evidence()};
             }
         }
@@ -132,7 +134,8 @@ public final class DraftSanitizer {
         if (draft.isIncident() && !problem[0].isBlank() && lesson[0].isBlank()) {
             String[] suggestion = verified(source.getSuggestedLesson(), source.getSuggestedLessonEvidence(),
                     lines, MIN_PROBLEM_EVIDENCE);
-            if (!(isVerificationPlan(suggestion[0]) || isVerificationPlan(suggestion[1]))) {
+            if (!(isVerificationPlan(suggestion[0]) || isVerificationPlan(suggestion[1])
+                    || isEarlierHypothesis(suggestion[1], lines))) {
                 draft.setSuggestedLesson(suggestion[0]);
                 draft.setSuggestedLessonEvidence(suggestion[1]);
             }
@@ -151,9 +154,9 @@ public final class DraftSanitizer {
         String certainty = normalizeCertainty(source.getCauseCertainty());
         boolean causeFieldBlank = source.getCause() == null || source.getCause().isBlank();
         boolean causeKept = !draft.getCause().isBlank();
-        if (causeKept && lines.stream().anyMatch(line ->
+        if (causeKept && (isEarlierHypothesis(draft.getCauseEvidence(), lines) || lines.stream().anyMatch(line ->
                 line.matches(".*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*")
-                && evidenceSupported(draft.getCauseEvidence(), List.of(line), MIN_EVIDENCE_CHARS))) {
+                && evidenceSupported(draft.getCauseEvidence(), List.of(line), MIN_EVIDENCE_CHARS)))) {
             draft.setCause("");
             draft.setCauseEvidence("");
             certainty = "SUSPECTED";
@@ -178,20 +181,33 @@ public final class DraftSanitizer {
             draft.setCauseCertainty(CONFIRMED);
         }
 
-        if (!diaryOnlyRequested && !draft.getProblem().isBlank() && draft.getLesson().isBlank()
-                && !draft.getSolution().isBlank() && !result[1].isBlank()) {
+        if (!draft.getProblem().isBlank() && !draft.getSolution().isBlank() && !result[1].isBlank()) {
             for (String line : lines) {
-                if (evidenceSupported(solution[1], List.of(line), MIN_EVIDENCE_CHARS)
-                        && evidenceSupported(result[1], List.of(line), MIN_RESULT_EVIDENCE)) {
+                if (!evidenceSupported(solution[1], List.of(line), MIN_EVIDENCE_CHARS)
+                        || !evidenceSupported(result[1], List.of(line), MIN_RESULT_EVIDENCE)) {
+                    continue;
+                }
+                String observed = line.replaceFirst("[。！？.!?]+$", "");
+                String boundary = "具体原因尚未确认。";
+                if (!diaryOnlyRequested && draft.getLesson().isBlank()) {
                     draft.setIncident(true);
                     draft.setDiaryOnly(false);
-                    String observed = line.replaceFirst("[。！？.!?]+$", "");
+                    String observation = java.util.Arrays.stream(line.split("[。！；\r\n]"))
+                            .map(String::strip)
+                            .filter(sentence -> evidenceSupported(result[1], List.of(sentence), MIN_RESULT_EVIDENCE))
+                            .findFirst().orElse(observed);
                     draft.setLesson(draft.getCause().isBlank()
-                            ? observed + "。这次记录的是整套做法的结果，具体原因尚未确认。" : observed + "。");
+                            ? observation + "。这次记录的是整套做法的结果，" + boundary : observation + "。");
                     draft.setLessonEvidence(line);
                     draft.setNeedsValidation(true);
-                    break;
                 }
+                if (draft.getCause().isBlank() && !statesUncertainCause(draft.getSummary()) && lines.stream().anyMatch(
+                        candidate -> isEarlierHypothesis(candidate, lines))) {
+                    String problemText = problem[1].replaceFirst("[。！？.!?]+$", "");
+                    draft.setTitle(Texts.truncate(problemText.split("[，,。；;]", 2)[0], 32) + "与调整结果");
+                    draft.setSummary(problemText + "。" + observed + "。" + boundary);
+                }
+                break;
             }
         }
         for (int index = 0; index < claims.size(); index++) {
@@ -233,21 +249,40 @@ public final class DraftSanitizer {
     }
 
     private static boolean isVerificationPlan(String text) {
-        return text != null && text.strip().matches("(?s)(?:(?:也是|对|嗯)[，,]\\s*)?(?:我)?(?:下次|回头|改天).{0,16}(?:试试|验证|确认|对照).+");
+        return text != null && text.strip().matches("(?s)(?:(?:也是|对|嗯)[，,]\\s*)?(?:我)?(?:下次|回头|改天|明天|之后|准备|打算|计划|接下来).{0,60}(?:试试|测试|验证|确认|对照|观察).+");
     }
 
     private static boolean isEarlierHypothesis(String evidence, List<String> lines) {
-        boolean hypothesis = false;
+        boolean groundedInHypothesis = false;
+        boolean previousWasHypothesis = false;
         for (String line : lines) {
-            if (hypothesis && isVerificationPlan(line)) return true;
-            if (line.matches("(?s).*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*")
-                    && evidenceSupported(evidence, List.of(line), MIN_CLAIM_EVIDENCE)) {
-                hypothesis = true;
+            if (groundedInHypothesis && (isVerificationPlan(line)
+                    || statesUncertainCause(line))) {
+                return true;
             }
+            boolean hypothesis = line.matches("(?s).*(?:我觉得|我怀疑|我猜|肯定就是|应该是).*");
+            if ((hypothesis || previousWasHypothesis && isExplicitLessonSentence(line))
+                    && evidenceSupported(evidence, List.of(line), MIN_CLAIM_EVIDENCE)) {
+                groundedInHypothesis = true;
+            }
+            previousWasHypothesis = hypothesis;
         }
         return false;
     }
 
+    private static boolean statesUncertainCause(String text) {
+        return text != null && text.matches("(?s).*(?:还|尚|仍|目前|现在).{0,6}(?:不能确定|无法确定|不确定|没法确定|未确认).*");
+    }
+
+    private static String groundedDomain(String domain, List<String> lines) {
+        String value = Texts.truncate(omitCommands(domain), 64);
+        var technicalNames = java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9.+#-]+").matcher(value);
+        String evidence = normalizeEvidence(String.join(" ", lines));
+        while (technicalNames.find()) {
+            if (!evidence.contains(normalizeEvidence(technicalNames.group()))) return "";
+        }
+        return value;
+    }
     /** 只有泛称“排查某问题”没有具体操作，不作为解决方案；具体检查日志/调整参数仍保留。 */
     static boolean genericInvestigation(String text) {
         return text != null && text.matches("(?:我)?(?:今天|下午|后来)?(?:排查|调查|处理)(?:了)?(?:接口超时|这个问题|该问题|问题)(?:问题)?[。！!]*");

@@ -12,7 +12,7 @@ public final class InterviewReplyPolicy {
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[。！？!?\\r\\n])|(?<=\\.)(?=\\s|$)");
     private static final Pattern CLOSING = Pattern.compile("(?i)^(?:好的[，,\\s]*)?(?:不想聊了|不想说了|先到这里|先这样|没有更多(?:了)?|stop for now|let\'s stop here)[。.!！\\s]*$");
     private static final Pattern EXPLICIT_END = Pattern.compile(
-            "(?:^|(?<=[，,。！？!?；;\\r\\n]))\\s*(?:今天\\s*)?(?:就\\s*)?先(?:聊到这(?:里|儿)?|到这(?:里|儿)?|这样)(?:吧|了)?[。！!.\\s]*$");
+            "(?:^|(?<=[，,。！？!?；;\\r\\n]))\\s*(?:今天\\s*)?(?:就\\s*)?先(?:(?:聊|记录|记)到这(?:里|儿)?|到这(?:里|儿)?|这样)(?:吧|了)?[。！!.\\s]*$");
     private static final Pattern NATURAL_END = Pattern.compile(
             "^(?:(?:好(?:的)?[，,\\s]*)?(?:我)?(?:改天|过几天|回头|等有空)再(?:搞|弄|做|试(?:试|试看|一次)?))[。！!\\s]*$");
     private InterviewReplyPolicy() { }
@@ -55,7 +55,8 @@ public final class InterviewReplyPolicy {
                                 List<String> material, String previousQuestion, boolean mentionOrganize, Boolean modelEnded) {
         boolean chinese = userText == null || userText.isBlank() || userText.matches("(?s).*[\\p{IsHan}].*");
         if (mentionOrganize) {
-            String closingObservation = interviewText(StreamTextCleaner.clean(text), chinese, previousQuestion, userText, false);
+            String observationsOnly = StreamTextCleaner.clean(text).replaceAll("(?m)[^。！？!?\\r\\n]*[？?]", "");
+            String closingObservation = interviewText(observationsOnly, chinese, previousQuestion, userText, false);
             if (closingObservation != null && !closingObservation.endsWith("？") && !closingObservation.endsWith("?")) {
                 return closingObservation;
             }
@@ -153,6 +154,16 @@ public final class InterviewReplyPolicy {
         long phrases = java.util.stream.IntStream.range(0, candidate.length() - 2)
                 .filter(i -> source.contains(candidate.substring(i, i + 3))).count();
         return shared * 100 >= candidate.length() * (long) threshold && phrases >= 2;
+    }
+
+    public static boolean asksOnlyAboutSeparatingEffects(String reply) {
+        if (reply == null) return false;
+        String clean = StreamTextCleaner.clean(reply).strip();
+        if (clean.chars().filter(c -> c == '？' || c == '?').count() != 1) return false;
+        String[] sentences = SENTENCE_END.split(clean);
+        if (sentences.length == 0) return false;
+        String last = sentences[sentences.length - 1].strip();
+        return last.matches("(?s).*(?:单独|分别|分开|逐项|独立).{0,12}(?:测|试|验证|对照).*[？?]");
     }
 
     public static boolean hasFollowUp(String reply) {

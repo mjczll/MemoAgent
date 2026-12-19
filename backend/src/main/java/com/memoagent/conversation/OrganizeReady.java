@@ -33,6 +33,8 @@ public final class OrganizeReady {
 
     private static final java.util.regex.Pattern ATTEMPT_OUTCOME = java.util.regex.Pattern.compile(
             "仍然存在|仍旧存在|还在超时|还是超时|问题还在|问题还是存在|没效果|没有效果|没改善|未改善|没变化|没成功|未解决|失败了|恢复|解决了|成功了|生效|好转|缓解|变好|下降|回落|没有再|不再|无效"
+                    + "|(?:明显|确实|比之前|比上次|反而).{0,8}(?:不少|很多|多了|少了|改善|好转)"
+                    + "|(?:降|升|缩短|减少|增加|提升|提高)(?:低|高)?(?:了|到|至|为)?\\s*[0-9一二两三四五六七八九十百]+(?:\\.[0-9]+)?\\s*(?:毫秒|秒|分钟|小时|%|％|倍|ms)"
                     + "|不粘(?:锅)?了|没(?:有)?再粘锅|鱼皮完整"
                     + "|(?:答对|做对|错了|答错)(?:了)?\\s*[0-9一二两三四五六七八九十百]+\\s*(?:道|题)"
                     + "|did not help|still |recovered|worked");
@@ -139,10 +141,15 @@ public final class OrganizeReady {
                 && SYMPTOM_ONLY.matcher(DraftSanitizer.normalizeEvidence(supportingEvidence)).matches()) {
             return Evaluation.fail("支撑证据仅描述现象，没有实际尝试");
         }
-        if (BASIS_SOLUTION.equals(basis) && material.stream().noneMatch(line -> ATTEMPT_OUTCOME.matcher(line).find())) {
+        if (BASIS_SOLUTION.equals(basis) && !hasAttemptOutcome(material)) {
             return Evaluation.fail("需要说明实际尝试后发生了什么");
         }
         return Evaluation.pass(target, basis);
+    }
+
+    public static boolean hasAttemptOutcome(List<String> material) {
+        return material.stream().anyMatch(line -> ATTEMPT_OUTCOME.matcher(line).find()
+                && !DraftSanitizer.looksLikeFuturePlan(line, line));
     }
 
     private static Long resolveTarget(boolean explicitCommand, String hint, Long declaredTarget,

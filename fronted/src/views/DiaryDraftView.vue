@@ -19,7 +19,6 @@
         </div>
         <h1 v-else class="h1">整理草稿</h1>
         <p class="draft-status">{{ statusText }}</p>
-        <p v-if="store.current?.status === 'active' && draft" class="draft-status">对话有后续补充时，可用「重新整理」更新这份草稿。</p>
       </div>
     </header>
 

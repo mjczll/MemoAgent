@@ -33,7 +33,8 @@ public class TodoServiceImpl implements TodoService {
 
         Long draftCount = conversationMapper.selectCount(Wrappers.<Conversation>lambdaQuery()
                 .eq(Conversation::getUserId, userId)
-                .eq(Conversation::getStatus, "drafted"));
+                .in(Conversation::getStatus, "active", "drafted")
+                .isNotNull(Conversation::getDraftJson));
         if (draftCount != null && draftCount > 0) {
             TodoVO todo = new TodoVO();
             todo.setType("drafts");
